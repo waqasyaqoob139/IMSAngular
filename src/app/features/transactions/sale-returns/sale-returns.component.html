@@ -181,7 +181,8 @@
           <div class="col-md-4">
             <label class="form-label">Sale Invoice *</label>
             <app-searchable-select formControlName="saleId" appTxnAutofocus txnFocus="sale"
-              [items]="saleSelectOptions" placeholder="Select sale..."
+              [items]="saleSelectOptions" [serverFilter]="true" placeholder="Search invoice #..."
+              (searchChange)="onSaleSearch($event)"
               (selectionChange)="onSaleChange()"
               (keydown.enter)="onQuickFieldEnter($event, 'sale')" />
           </div>

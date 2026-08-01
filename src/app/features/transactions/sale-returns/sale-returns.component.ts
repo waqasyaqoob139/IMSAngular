@@ -1,7 +1,7 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { FormArray, FormBuilder, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { finalize } from 'rxjs';
+import { Subject, debounceTime, distinctUntilChanged, finalize, switchMap, takeUntil } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { getApiErrorMessage, PaginatedList } from '../../../core/models/api.models';
 import { blockSaveIfInvalid } from '../../../core/utils/form-validation';
@@ -73,7 +73,7 @@ interface SaleReturnDetail {
   styleUrl: './sale-returns.component.scss',
   standalone: false
 })
-export class SaleReturnsComponent implements OnInit {
+export class SaleReturnsComponent implements OnInit, OnDestroy {
   items: ReturnListItem[] = [];
   sales: SaleOption[] = [];
   loading = false;
@@ -88,6 +88,9 @@ export class SaleReturnsComponent implements OnInit {
   message = '';
   errorMessage = '';
   form;
+  private selectedSale: SaleOption | null = null;
+  private readonly destroy$ = new Subject<void>();
+  private readonly saleSearch$ = new Subject<string>();
 
   constructor(
     private api: ApiService,
@@ -106,8 +109,14 @@ export class SaleReturnsComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.bindSaleSearch();
     this.loadSales();
     this.route.queryParams.subscribe(() => this.resolveViewFromRoute());
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 
   private resolveViewFromRoute(): void {
@@ -153,10 +162,18 @@ export class SaleReturnsComponent implements OnInit {
   ];
 
   get saleSelectOptions(): SearchableSelectOption[] {
-    return this.sales.map(s => ({
+    const options = this.sales.map(s => ({
       value: s.saleId,
       label: `${s.saleNumber} — ${s.customerName}`
     }));
+    // Keep the chosen invoice visible after a new typeahead result set replaces the list.
+    if (this.selectedSale && !options.some(o => o.value === this.selectedSale!.saleId)) {
+      options.unshift({
+        value: this.selectedSale.saleId,
+        label: `${this.selectedSale.saleNumber} — ${this.selectedSale.customerName}`
+      });
+    }
+    return options;
   }
 
   get grandTotal(): number {
@@ -193,17 +210,52 @@ export class SaleReturnsComponent implements OnInit {
       });
   }
 
-  loadSales(): void {
-    this.api.get<PaginatedList<SaleOption>>('/sales', { pageSize: ListPagination.pickerBrowsePageSize }).subscribe({
-      next: res => {
-        this.sales = (res.data?.items ?? []).map(s => ({
-          saleId: s.saleId,
-          saleNumber: s.saleNumber,
-          customerName: s.customerName || 'Walk-in',
-          grandTotal: s.grandTotal
-        }));
-      }
-    });
+  loadSales(search = ''): void {
+    const q = search.trim();
+    this.api
+      .get<PaginatedList<SaleOption>>('/sales', {
+        ...(q ? { search: q } : {}),
+        pageSize: q ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize
+      })
+      .subscribe({
+        next: res => {
+          this.sales = (res.data?.items ?? []).map(s => ({
+            saleId: s.saleId,
+            saleNumber: s.saleNumber,
+            customerName: s.customerName || 'Walk-in',
+            grandTotal: s.grandTotal
+          }));
+        }
+      });
+  }
+
+  onSaleSearch(query: string): void {
+    this.saleSearch$.next(query.trim());
+  }
+
+  private bindSaleSearch(): void {
+    this.saleSearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        switchMap(q =>
+          this.api.get<PaginatedList<SaleOption>>('/sales', {
+            ...(q ? { search: q } : {}),
+            pageSize: q ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize
+          })
+        ),
+        takeUntil(this.destroy$)
+      )
+      .subscribe({
+        next: res => {
+          this.sales = (res.data?.items ?? []).map(s => ({
+            saleId: s.saleId,
+            saleNumber: s.saleNumber,
+            customerName: s.customerName || 'Walk-in',
+            grandTotal: s.grandTotal
+          }));
+        }
+      });
   }
 
   openCreate(): void {
@@ -237,6 +289,7 @@ export class SaleReturnsComponent implements OnInit {
     this.showForm = true;
     this.message = '';
     this.errorMessage = '';
+    this.selectedSale = null;
     this.form.reset({
       saleId: null,
       returnDate: new Date().toISOString().slice(0, 16),
@@ -245,6 +298,7 @@ export class SaleReturnsComponent implements OnInit {
       taxAmount: 0
     });
     this.lines.clear();
+    this.loadSales();
   }
 
   cancel(): void {
@@ -254,9 +308,11 @@ export class SaleReturnsComponent implements OnInit {
   onSaleChange(): void {
     const saleId = Number(this.form.get('saleId')?.value);
     if (!saleId) {
+      this.selectedSale = null;
       this.lines.clear();
       return;
     }
+    this.selectedSale = this.sales.find(s => s.saleId === saleId) ?? this.selectedSale;
     this.loadingDetail = true;
     this.api
       .get<{ lines: SaleLine[] }>(`/sales/${saleId}`)

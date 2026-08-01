@@ -231,7 +231,7 @@ export class PdfDocumentService {
         this.fmtMoney(l.unitPrice, ''),
         this.fmtMoney(l.lineTotal, '')
       ]),
-      didParseCell: data => {
+      didParseCell: (data: import('jspdf-autotable').CellHookData) => {
         const idx = data.column.index;
         if (idx === 1) data.cell.styles.halign = 'center';
         else if (idx === 2 || idx === 3) data.cell.styles.halign = 'right';
