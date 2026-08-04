@@ -1,0 +1,47 @@
+.report-catalog__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.65rem;
+}
+
+.report-catalog__title {
+  margin: 0 0 0.15rem;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--ims-text);
+}
+
+.report-catalog__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.65rem;
+  align-items: stretch;
+}
+
+.report-catalog__card {
+  display: block;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--ims-border);
+  border-radius: var(--ims-radius);
+  background: var(--ims-surface);
+  text-decoration: none;
+  color: inherit;
+  transition: background 120ms ease;
+}
+
+.report-catalog__card:hover {
+  background: var(--ims-primary-soft);
+}
+
+.report-catalog__card-title {
+  font-weight: 900;
+  margin-bottom: 0.25rem;
+}
+
+.report-catalog__card-sub {
+  color: var(--ims-text-muted);
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+

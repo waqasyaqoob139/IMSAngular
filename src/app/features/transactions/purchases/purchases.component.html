@@ -210,8 +210,8 @@
                 </div>
                 <div class="col-6 col-md-2 col-lg-2">
                   <label class="form-label">Date <span class="text-danger">*</span></label>
-                  <input type="date" class="form-control" formControlName="invoiceDate" data-txn-focus="invoiceDate"
-                    (keydown.enter)="onQuickFieldEnter($event, 'invoiceDate')" />
+                  <app-date-picker formControlName="invoiceDate" data-txn-focus="invoiceDate"
+                    (keydown.enter)="onQuickFieldEnter($event, 'invoiceDate')"></app-date-picker>
                 </div>
                 <div class="col-6 col-md-2 col-lg-2">
                   <label class="form-label">Location <span class="text-muted">(optional)</span></label>
@@ -446,7 +446,7 @@
               <span>{{ grandTotal | number:'1.2-2' }}</span>
             </div>
 
-            <div class="mt-2 mb-1 fw-semibold small">Payment <span class="text-muted fw-normal">(1 Credit · 2 Cash · 3 Partial)</span></div>
+            <div class="mt-2 mb-1 fw-semibold small">Payment <span class="text-muted fw-normal">(click Credit/Cash/Partial, or Alt+1/2/3)</span></div>
             <div class="payment-options">
               <label class="payment-option" [class.active]="paymentMode === 'credit'">
                 <input type="radio" name="payMode" tabindex="0" data-txn-focus="payment-credit"

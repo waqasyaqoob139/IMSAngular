@@ -7,6 +7,7 @@ import { PaginatedList } from '../../../core/models/api.models';
 import { ListPagination, QueryParams } from '../../../core/utils/list-pagination';
 import { mapNamedOptions, SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { formatAppDate } from '../../../core/utils/date-format';
+import { ReportSummaryCard } from '../../../shared/components/report-summary/report-summary.component';
 
 interface SalesReportRow {
   saleId: number;
@@ -157,6 +158,11 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit(): void {
+    const reportType = this.route.snapshot.data['reportType'];
+    if (reportType === 'sales' || reportType === 'purchases' || reportType === 'stock' || reportType === 'profit' || reportType === 'expenses') {
+      this.activeTab = reportType;
+    }
+
     this.setDateRange('month');
     this.applyRouteFilters();
     this.loadProducts();
@@ -168,9 +174,8 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
 
   private applyRouteFilters(): void {
     const params = this.route.snapshot.queryParams;
-    if (params['tab'] !== 'stock') return;
+    if (this.activeTab !== 'stock') return;
 
-    this.activeTab = 'stock';
     this.stockView = 'low';
     if (params['belowMinimum'] === true || params['belowMinimum'] === 'true') {
       this.lowStockUseMinLevel = true;
@@ -203,6 +208,96 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
 
   get purchaseSummary(): PurchaseReportSummary | null {
     return this.purchaseReport?.summary ?? null;
+  }
+
+  get activeReportTitle(): string {
+    switch (this.activeTab) {
+      case 'sales':
+        return 'Sales Report';
+      case 'purchases':
+        return 'Purchase Report';
+      case 'stock':
+        return this.stockView === 'low' ? 'Low Stock Report' : 'Stock Report';
+      case 'profit':
+        return 'Profit Report';
+      case 'expenses':
+        return 'Expense Report';
+    }
+  }
+
+  get activeRecordCount(): number {
+    switch (this.activeTab) {
+      case 'sales':
+        return this.salesRows.length;
+      case 'purchases':
+        return this.purchaseRows.length;
+      case 'stock':
+        return this.stockRows.length;
+      case 'expenses':
+        return this.expenseRows.length;
+      case 'profit':
+        return this.profit ? 1 : 0;
+    }
+  }
+
+  get activeFilterChips(): string[] {
+    const chips: string[] = [];
+    if (this.activeTab !== 'stock') {
+      if (this.fromDate || this.toDate) {
+        chips.push(`Period: ${formatAppDate(this.fromDate) || '…'} – ${formatAppDate(this.toDate) || '…'}`);
+      }
+    }
+    if (this.activeTab === 'sales' || this.activeTab === 'purchases') {
+      if (this.productId) {
+        const name = this.products.find(p => p.id === this.productId)?.name;
+        chips.push(name ? `Item: ${name}` : 'Item filter applied');
+      }
+      chips.push(this.hideFullyReturned ? 'Hide fully returned' : 'Include fully returned');
+    }
+    if (this.activeTab === 'stock') {
+      chips.push(this.stockView === 'low' ? 'Low stock only' : 'All products');
+      if (this.stockView === 'low') {
+        chips.push(
+          this.lowStockUseMinLevel
+            ? 'At / below min level'
+            : this.lowStockMax === 0
+              ? 'Out of stock only'
+              : `Stock ≤ ${this.lowStockMax}`
+        );
+      }
+      if (this.search.trim()) chips.push(`Search: ${this.search.trim()}`);
+    }
+    return chips;
+  }
+
+  get stockOutOfStockCount(): number {
+    return this.stockRows.reduce((sum, r) => sum + (r.currentStock <= 0 ? 1 : 0), 0);
+  }
+
+  get stockLowCount(): number {
+    return this.stockRows.reduce((sum, r) => sum + (r.currentStock > 0 && r.currentStock <= 5 ? 1 : 0), 0);
+  }
+
+  get expenseTotal(): number {
+    return this.expenseRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  }
+
+  get purchaseSummaryCards(): ReportSummaryCard[] {
+    const s = this.purchaseSummary;
+    if (!s) return [];
+    return [
+      { label: 'Gross purchases', value: this.fmt(s.grossPurchases), tone: 'primary' },
+      { label: 'Returns in period', value: `−${this.fmt(s.returnsInPeriod)}`, tone: 'danger' },
+      { label: 'Net purchases', value: this.fmt(s.netPurchases), tone: 'success', emphasize: true }
+    ];
+  }
+
+  get expenseSummaryCards(): ReportSummaryCard[] {
+    const total = this.expenseRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    return [
+      { label: 'Expense entries', value: this.expenseRows.length, tone: 'primary' },
+      { label: 'Total expenses', value: this.fmt(total), tone: 'danger', emphasize: true }
+    ];
   }
 
   setTab(tab: 'sales' | 'purchases' | 'stock' | 'profit' | 'expenses'): void {
@@ -432,141 +527,68 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
       });
   }
 
+  async exportActiveExcel(): Promise<void> {
+    if (this.exporting) return;
+    this.exporting = true;
+    this.exportMessage = '';
+    try {
+      const payload = this.buildActiveExportPayload();
+      if (!payload || !payload.rows.length) {
+        this.exportMessage = 'No rows to export.';
+        return;
+      }
+      this.exportPrint.exportReportExcel({
+        title: payload.title,
+        filename: payload.excelFilename,
+        columns: payload.columns.map(c => c.header),
+        rows: payload.rows,
+        summaryLines: payload.summaryLines,
+        filters: this.activeFilterChips
+      });
+      this.exportMessage = 'Excel downloaded.';
+    } finally {
+      this.exporting = false;
+    }
+  }
+
+  printActive(): void {
+    const payload = this.buildActiveExportPayload();
+    if (!payload || !payload.rows.length) {
+      this.exportMessage = 'No rows to print.';
+      return;
+    }
+    this.exportPrint.printReport({
+      title: payload.title,
+      columns: payload.columns.map(c => ({ header: c.header, align: c.align })),
+      rows: payload.rows,
+      summaryLines: payload.summaryLines,
+      filters: this.activeFilterChips
+    });
+  }
+
   async exportActivePdf(share = false): Promise<void> {
     if (this.exporting) return;
     this.exporting = true;
     this.exportMessage = '';
 
     try {
-      const period =
-        this.activeTab === 'stock'
-          ? ''
-          : `${formatAppDate(this.fromDate)} – ${formatAppDate(this.toDate)}`;
-
-      let result: Awaited<ReturnType<ExportPrintService['exportReportPdf']>> = 'empty';
-
-      if (this.activeTab === 'sales') {
-        result = await this.exportPrint.exportReportPdf({
-          title: 'Sales Report',
-          subtitle: period,
-          filename: `Sales-Report-${this.fromDate}-${this.toDate}.pdf`,
-          share,
-          summaryLines: this.salesSummary
-            ? [
-                { label: 'Gross sales', value: this.fmt(this.salesSummary.grossSales) },
-                { label: 'Net sales', value: this.fmt(this.salesSummary.netSales) },
-                { label: 'Net profit', value: this.fmt(this.salesSummary.netProfit) }
-              ]
-            : undefined,
-          columns: [
-            { header: 'Invoice' },
-            { header: 'Date' },
-            { header: 'Customer' },
-            { header: 'Total', align: 'right' },
-            { header: 'Paid', align: 'right' },
-            { header: 'Balance', align: 'right' }
-          ],
-          rows: this.salesRows.map(r => [
-            r.saleNumber,
-            formatAppDate(r.saleDate),
-            r.customerName || 'Walk-in',
-            this.fmt(r.grandTotal),
-            this.fmt(r.paidAmount),
-            this.fmt(r.balanceAmount)
-          ])
-        });
-      } else if (this.activeTab === 'purchases') {
-        result = await this.exportPrint.exportReportPdf({
-          title: 'Purchase Report',
-          subtitle: period,
-          filename: `Purchase-Report-${this.fromDate}-${this.toDate}.pdf`,
-          share,
-          summaryLines: this.purchaseSummary
-            ? [
-                { label: 'Gross purchases', value: this.fmt(this.purchaseSummary.grossPurchases) },
-                { label: 'Net purchases', value: this.fmt(this.purchaseSummary.netPurchases) }
-              ]
-            : undefined,
-          columns: [
-            { header: 'Invoice' },
-            { header: 'Date' },
-            { header: 'Supplier' },
-            { header: 'Total', align: 'right' },
-            { header: 'Paid', align: 'right' },
-            { header: 'Balance', align: 'right' }
-          ],
-          rows: this.purchaseRows.map(r => [
-            r.purchaseNumber,
-            formatAppDate(r.invoiceDate),
-            r.supplierName,
-            this.fmt(r.grandTotal),
-            this.fmt(r.paidAmount),
-            this.fmt(r.balanceAmount)
-          ])
-        });
-      } else if (this.activeTab === 'stock') {
-        result = await this.exportPrint.exportReportPdf({
-          title: this.stockView === 'low' ? 'Low Stock Report' : 'Stock Report',
-          filename: `Stock-Report.pdf`,
-          share,
-          columns: [
-            { header: 'Product' },
-            { header: 'SKU' },
-            { header: 'Category' },
-            { header: 'Stock', align: 'right' },
-            { header: 'Value', align: 'right' }
-          ],
-          rows: this.stockRows.map(r => [
-            r.productName,
-            r.sku,
-            r.categoryName,
-            this.fmt(r.currentStock),
-            this.fmt(r.inventoryValue)
-          ])
-        });
-      } else if (this.activeTab === 'profit') {
-        result = await this.exportPrint.exportReportPdf({
-          title: 'Profit Report',
-          subtitle: period,
-          filename: `Profit-Report-${this.fromDate}-${this.toDate}.pdf`,
-          share,
-          columns: [
-            { header: 'Metric' },
-            { header: 'Amount', align: 'right' }
-          ],
-          rows: this.profit
-            ? [
-                ['Total sales', this.fmt(this.profit.totalSales)],
-                ['Total cost', this.fmt(this.profit.totalCost)],
-                ['Gross profit', this.fmt(this.profit.grossProfit)],
-                ['Expenses', this.fmt(this.profit.totalExpenses)],
-                ['Sale returns', this.fmt(this.profit.totalSaleReturns)],
-                ['Net profit', this.fmt(this.profit.netProfit)]
-              ]
-            : []
-        });
-      } else if (this.activeTab === 'expenses') {
-        result = await this.exportPrint.exportReportPdf({
-          title: 'Expense Report',
-          subtitle: period,
-          filename: `Expense-Report-${this.fromDate}-${this.toDate}.pdf`,
-          share,
-          columns: [
-            { header: 'Number' },
-            { header: 'Date' },
-            { header: 'Category' },
-            { header: 'Amount', align: 'right' },
-            { header: 'Description' }
-          ],
-          rows: this.expenseRows.map(r => [
-            r.expenseNumber,
-            formatAppDate(r.expenseDate),
-            r.categoryName,
-            this.fmt(r.amount),
-            r.description || '—'
-          ])
-        });
+      const payload = this.buildActiveExportPayload();
+      if (!payload || !payload.rows.length) {
+        this.exportMessage = 'No rows to export.';
+        return;
       }
+
+      const result = await this.exportPrint.exportReportPdf({
+        title: payload.title,
+        subtitle: payload.subtitle,
+        filename: payload.pdfFilename,
+        share,
+        summaryLines: payload.summaryLines,
+        columns: payload.columns,
+        rows: payload.rows,
+        filters: this.activeFilterChips,
+        totalRecords: payload.rows.length
+      });
 
       if (result === 'empty') this.exportMessage = 'No rows to export.';
       else if (result === 'shared') this.exportMessage = 'PDF shared.';
@@ -576,6 +598,163 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     } finally {
       this.exporting = false;
     }
+  }
+
+  private buildActiveExportPayload(): {
+    title: string;
+    subtitle?: string;
+    pdfFilename: string;
+    excelFilename: string;
+    columns: Array<{ header: string; align?: 'left' | 'right' | 'center' }>;
+    rows: Array<Array<string | number>>;
+    summaryLines?: Array<{ label: string; value: string }>;
+  } | null {
+    const period =
+      this.activeTab === 'stock'
+        ? undefined
+        : `${formatAppDate(this.fromDate)} – ${formatAppDate(this.toDate)}`;
+
+    if (this.activeTab === 'sales') {
+      return {
+        title: 'Sales Report',
+        subtitle: period,
+        pdfFilename: `Sales-Report-${this.fromDate}-${this.toDate}.pdf`,
+        excelFilename: `Sales-Report-${this.fromDate}-${this.toDate}.xlsx`,
+        summaryLines: this.salesSummary
+          ? [
+              { label: 'Gross sales', value: this.fmt(this.salesSummary.grossSales) },
+              { label: 'Returns in period', value: this.fmt(this.salesSummary.returnsInPeriod) },
+              { label: 'Net sales', value: this.fmt(this.salesSummary.netSales) },
+              { label: 'Net profit', value: this.fmt(this.salesSummary.netProfit) }
+            ]
+          : undefined,
+        columns: [
+          { header: 'Invoice' },
+          { header: 'Date', align: 'center' },
+          { header: 'Customer' },
+          { header: 'Gross', align: 'right' },
+          { header: 'Returned', align: 'right' },
+          { header: 'Net', align: 'right' },
+          { header: 'Status', align: 'center' }
+        ],
+        rows: this.salesRows.map(r => [
+          r.saleNumber,
+          formatAppDate(r.saleDate),
+          r.customerName || 'Walk-in',
+          this.fmt(r.grandTotal),
+          this.fmt(r.returnedAmount),
+          this.fmt(r.netAmount),
+          this.returnStatusLabel(r.returnStatus) || '—'
+        ])
+      };
+    }
+
+    if (this.activeTab === 'purchases') {
+      return {
+        title: 'Purchase Report',
+        subtitle: period,
+        pdfFilename: `Purchase-Report-${this.fromDate}-${this.toDate}.pdf`,
+        excelFilename: `Purchase-Report-${this.fromDate}-${this.toDate}.xlsx`,
+        summaryLines: this.purchaseSummary
+          ? [
+              { label: 'Gross purchases', value: this.fmt(this.purchaseSummary.grossPurchases) },
+              { label: 'Net purchases', value: this.fmt(this.purchaseSummary.netPurchases) }
+            ]
+          : undefined,
+        columns: [
+          { header: 'Invoice' },
+          { header: 'Date', align: 'center' },
+          { header: 'Supplier' },
+          { header: 'Gross', align: 'right' },
+          { header: 'Returned', align: 'right' },
+          { header: 'Net', align: 'right' },
+          { header: 'Status', align: 'center' }
+        ],
+        rows: this.purchaseRows.map(r => [
+          r.purchaseNumber,
+          formatAppDate(r.invoiceDate),
+          r.supplierName,
+          this.fmt(r.grandTotal),
+          this.fmt(r.returnedAmount),
+          this.fmt(r.netAmount),
+          this.returnStatusLabel(r.returnStatus) || '—'
+        ])
+      };
+    }
+
+    if (this.activeTab === 'stock') {
+      return {
+        title: this.stockView === 'low' ? 'Low Stock Report' : 'Stock Report',
+        pdfFilename: 'Stock-Report.pdf',
+        excelFilename: 'Stock-Report.xlsx',
+        columns: [
+          { header: 'Product' },
+          { header: 'SKU' },
+          { header: 'Category' },
+          { header: 'Stock', align: 'right' },
+          { header: 'Min level', align: 'right' },
+          { header: 'Value', align: 'right' },
+          { header: 'Sell Price', align: 'right' }
+        ],
+        rows: this.stockRows.map(r => [
+          r.productName,
+          r.sku || '—',
+          r.categoryName || '—',
+          this.fmt(r.currentStock),
+          this.fmt(r.minimumStock ?? 0),
+          this.fmt(r.inventoryValue),
+          this.fmt(r.sellingPrice)
+        ])
+      };
+    }
+
+    if (this.activeTab === 'profit') {
+      return {
+        title: 'Profit Report',
+        subtitle: period,
+        pdfFilename: `Profit-Report-${this.fromDate}-${this.toDate}.pdf`,
+        excelFilename: `Profit-Report-${this.fromDate}-${this.toDate}.xlsx`,
+        columns: [
+          { header: 'Metric' },
+          { header: 'Amount', align: 'right' }
+        ],
+        rows: this.profit
+          ? [
+              ['Total sales', this.fmt(this.profit.totalSales)],
+              ['Total cost', this.fmt(this.profit.totalCost)],
+              ['Gross profit', this.fmt(this.profit.grossProfit)],
+              ['Expenses', this.fmt(this.profit.totalExpenses)],
+              ['Sale returns', this.fmt(this.profit.totalSaleReturns)],
+              ['Net profit', this.fmt(this.profit.netProfit)]
+            ]
+          : []
+      };
+    }
+
+    if (this.activeTab === 'expenses') {
+      return {
+        title: 'Expense Report',
+        subtitle: period,
+        pdfFilename: `Expense-Report-${this.fromDate}-${this.toDate}.pdf`,
+        excelFilename: `Expense-Report-${this.fromDate}-${this.toDate}.xlsx`,
+        columns: [
+          { header: 'Number' },
+          { header: 'Date', align: 'center' },
+          { header: 'Category' },
+          { header: 'Amount', align: 'right' },
+          { header: 'Description' }
+        ],
+        rows: this.expenseRows.map(r => [
+          r.expenseNumber,
+          formatAppDate(r.expenseDate),
+          r.categoryName,
+          this.fmt(r.amount),
+          r.description || '—'
+        ])
+      };
+    }
+
+    return null;
   }
 
   private fmt(value: number): string {

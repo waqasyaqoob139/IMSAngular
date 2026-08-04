@@ -221,8 +221,8 @@ export class DashboardComponent implements OnInit {
       insights.push({
         title: `${this.data.outOfStockCount} product${this.data.outOfStockCount === 1 ? '' : 's'} out of stock`,
         detail: 'Restock these products to avoid missed sales.',
-        route: '/reports',
-        queryParams: { tab: 'stock', maxStock: 0 },
+        route: '/reports/stock',
+        queryParams: { maxStock: 0 },
         tone: 'danger',
         icon: '!'
       });
@@ -232,8 +232,8 @@ export class DashboardComponent implements OnInit {
       insights.push({
         title: `${this.data.lowStockCount} product${this.data.lowStockCount === 1 ? '' : 's'} running low`,
         detail: 'Review stock levels before they run out.',
-        route: '/reports',
-        queryParams: { tab: 'stock', belowMinimum: true },
+        route: '/reports/stock',
+        queryParams: { belowMinimum: true },
         tone: 'warning',
         icon: '↓'
       });
@@ -394,7 +394,7 @@ export class DashboardComponent implements OnInit {
 
     this.glanceStats = [
       { label: this.dayMetricLabel('Purchases'), value: d.todayPurchase, tone: 'teal', icon: '↓', route: '/transactions/purchases' },
-      { label: this.dayMetricLabel('Profit'), value: d.todayProfit, tone: 'emerald', icon: '↗', route: '/reports' },
+      { label: this.dayMetricLabel('Profit'), value: d.todayProfit, tone: 'emerald', icon: '↗', route: '/reports/profit' },
       { label: 'To collect', value: d.customerOutstanding, tone: 'amber', icon: '↙', route: '/transactions/customer-payments' },
       { label: 'To pay', value: d.supplierOutstanding, tone: 'rose', icon: '↗', route: '/transactions/supplier-payments' }
     ];

@@ -97,7 +97,12 @@
             aria-controls="reportsMenu"
             (click)="toggleMobileSection('reports', $event)">Reports</button>
           <ul class="dropdown-menu" id="reportsMenu" [class.show]="mobileOpenSection === 'reports'">
-            <li *ngIf="canReportsPage(p.reportsSummary)"><a class="dropdown-item" routerLink="/reports">Sales / Purchase / Stock / Profit</a></li>
+            <li *ngIf="canReportsPage(p.reportsSummary)"><a class="dropdown-item" routerLink="/reports">Reports Catalog</a></li>
+            <li *ngIf="canReportsPage(p.reportsSummary)"><a class="dropdown-item" routerLink="/reports/sales">Sales</a></li>
+            <li *ngIf="canReportsPage(p.reportsSummary)"><a class="dropdown-item" routerLink="/reports/purchases">Purchases</a></li>
+            <li *ngIf="canReportsPage(p.reportsSummary)"><a class="dropdown-item" routerLink="/reports/stock">Stock</a></li>
+            <li *ngIf="canReportsPage(p.reportsSummary)"><a class="dropdown-item" routerLink="/reports/profit">Profit</a></li>
+            <li *ngIf="canReportsPage(p.reportsSummary)"><a class="dropdown-item" routerLink="/reports/expenses">Expenses</a></li>
             <li *ngIf="canReportsPage(p.reportsLedgers)"><a class="dropdown-item" routerLink="/reports/ledgers">Ledgers</a></li>
             <li *ngIf="canReportsPage(p.reportsCashBank)"><a class="dropdown-item" routerLink="/reports/cash-bank">Cash &amp; Bank</a></li>
           </ul>

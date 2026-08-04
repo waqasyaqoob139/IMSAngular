@@ -96,18 +96,39 @@
 .dash-date-picker__input {
   width: auto;
   max-width: 9.5rem;
+}
+
+.dash-date-picker__input ::ng-deep .ims-date-picker .form-control,
+.dash-date-picker__input ::ng-deep .ims-date-picker__btn {
+  height: 2rem;
   font-size: 0.75rem;
   border-color: rgba(255, 255, 255, 0.35);
   background: rgba(255, 255, 255, 0.14);
   color: inherit;
-  color-scheme: dark;
+}
 
-  &:focus {
-    border-color: rgba(255, 255, 255, 0.55);
-    box-shadow: 0 0 0 0.15rem rgba(255, 255, 255, 0.15);
-    background: rgba(255, 255, 255, 0.2);
-    color: inherit;
-  }
+.dash-date-picker__input ::ng-deep .ims-date-picker .form-control::placeholder {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.dash-date-picker__input ::ng-deep .ims-date-picker .form-control:focus,
+.dash-date-picker__input ::ng-deep .ims-date-picker__btn:focus,
+.dash-date-picker__input ::ng-deep .ims-date-picker__btn:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 0 0 0.15rem rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.dash-date-picker__input ::ng-deep .ims-date-picker .form-control {
+  color-scheme: dark;
+}
+
+.dash-date-picker__input ::ng-deep .ims-date-picker__btn {
+  color: inherit;
+}
+
+.dash-date-picker__input ::ng-deep .ims-date-picker .form-control:focus {
+  color: inherit;
 }
 
 .dash-date-picker__today {

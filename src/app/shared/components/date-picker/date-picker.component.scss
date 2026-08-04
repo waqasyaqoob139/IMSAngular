@@ -1,0 +1,42 @@
+.ims-date-picker {
+  display: inline-flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+
+.ims-date-picker svg {
+  width: 0.9rem;
+  height: 0.9rem;
+  fill: currentColor;
+}
+
+.ims-date-picker .flatpickr-input[readonly] {
+  background-color: #fff;
+}
+
+.ims-date-picker .form-control,
+.ims-date-picker__btn {
+  height: 1.85rem;
+}
+
+.ims-date-picker .form-control {
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+
+.ims-date-picker__btn {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  min-width: 2rem;
+  padding-inline: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ims-date-picker .form-control.flatpickr-input {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+

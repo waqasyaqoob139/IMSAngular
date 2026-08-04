@@ -1,0 +1,137 @@
+:host {
+  display: block;
+}
+
+.report-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1rem 1.15rem;
+  background: var(--ims-surface);
+  border: 1px solid var(--ims-border);
+  border-radius: var(--ims-radius);
+  margin-bottom: 1rem;
+}
+
+.report-header__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.report-header__logo,
+.report-header__mark {
+  flex-shrink: 0;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.report-header__logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+}
+
+.report-header__mark {
+  display: grid;
+  place-items: center;
+  background: var(--ims-primary-soft);
+  color: var(--ims-primary-dark);
+  font-weight: 700;
+  font-size: 0.85rem;
+  letter-spacing: 0.02em;
+}
+
+.report-header__titles {
+  min-width: 0;
+}
+
+.report-header__company {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ims-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.report-header__title {
+  margin: 0.15rem 0 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--ims-text);
+  line-height: 1.25;
+}
+
+.report-header__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--ims-border);
+}
+
+.report-header__meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.report-header__meta-label {
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ims-text-muted);
+}
+
+.report-header__meta-value {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ims-text);
+}
+
+.report-header__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.65rem;
+}
+
+.report-header__filters-label {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ims-text-muted);
+}
+
+.report-header__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.report-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: var(--ims-primary-soft);
+  color: var(--ims-primary-dark);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+@media (max-width: 575.98px) {
+  .report-header {
+    padding: 0.85rem;
+  }
+
+  .report-header__title {
+    font-size: 1.05rem;
+  }
+}

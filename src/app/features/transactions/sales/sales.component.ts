@@ -215,6 +215,16 @@ export class SalesComponent implements OnInit, OnDestroy {
     if (this.showProductPicker) this.positionLineProductPicker();
   }
 
+  @HostListener('document:mousedown', ['$event'])
+  onDocumentMouseDown(event: MouseEvent): void {
+    if (!this.productPickerOpen) return;
+    const target = event.target as Node | null;
+    if (!target) return;
+    const picker = this.lineProductSearchInputRef?.nativeElement?.closest('.line-product-picker');
+    if (picker?.contains(target)) return;
+    this.dismissProductPicker();
+  }
+
   @HostListener('document:keydown', ['$event'])
   onDocumentKeydown(event: KeyboardEvent): void {
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -229,18 +239,32 @@ export class SalesComponent implements OnInit, OnDestroy {
     }
 
     if (!this.showForm || this.saving) return;
-
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (isTextEntryTarget(event.target)) return;
+    if (event.ctrlKey || event.metaKey) return;
     if (document.querySelector('.product-browse')) return;
+    if (document.querySelector('.txn-save-confirm')) return;
 
+    if (this.trySetPaymentModeFromKey(event)) return;
+  }
+
+  /** Payment 1/2/3 only in the payment panel (or Alt+1/2/3) — avoids accidental Credit + “select customer”. */
+  private trySetPaymentModeFromKey(event: KeyboardEvent): boolean {
     const modeIdx = Number(event.key);
-    if (modeIdx >= 1 && modeIdx <= 3 && this.paymentModes[modeIdx - 1]) {
-      event.preventDefault();
-      const mode = this.paymentModes[modeIdx - 1];
-      this.setPaymentMode(mode);
-      focusTxnSelector(`[data-txn-focus="payment-${mode}"]`);
-    }
+    if (!(modeIdx >= 1 && modeIdx <= 3) || !this.paymentModes[modeIdx - 1]) return false;
+
+    const target = event.target as HTMLElement | null;
+    const altMode = event.altKey && !event.shiftKey;
+    const inPaymentRadios =
+      !!target?.closest?.('.payment-options') && !isTextEntryTarget(target);
+
+    if (!inPaymentRadios && !altMode) return false;
+    if (altMode && isTextEntryTarget(target)) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const mode = this.paymentModes[modeIdx - 1];
+    this.setPaymentMode(mode);
+    focusTxnSelector(`[data-txn-focus="payment-${mode}"]`);
+    return true;
   }
 
   readonly linePriceField = 'unitPrice' as const;
@@ -418,7 +442,10 @@ export class SalesComponent implements OnInit, OnDestroy {
   get displayLineIndices(): number[] {
     return this.lines.controls
       .map((_, i) => i)
-      .filter(i => this.isLineFilled(this.lines.at(i).value) || this.isTrailingEmptyRow(i));
+      .filter(i => {
+        const productId = Number(this.lines.at(i).get('productId')?.value || 0);
+        return productId > 0 || this.isTrailingEmptyRow(i);
+      });
   }
 
   get trailingLineIndex(): number {
@@ -667,8 +694,14 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   private openProductPicker(): void {
     this.productPickerOpen = true;
-    this.ensureProductsLoaded();
-    this.highlightedProductIndex = this.filteredProducts.length > 0 ? 0 : -1;
+    const q = this.productSearch.trim();
+    if (q) {
+      this.productQuery$.next(q);
+    } else {
+      // Always refresh browse list — stale 1-item search results must not stick in the dropdown.
+      this.reloadProductBrowse();
+    }
+    this.highlightedProductIndex = this.products.length > 0 ? 0 : -1;
     this.scheduleLineProductPickerPosition();
   }
 
@@ -818,6 +851,17 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   onLineFieldKeydown(event: KeyboardEvent, index: number): void {
     const field = (event.target as HTMLElement).getAttribute('data-line-field') || 'quantity';
+
+    // Letters/symbols clear number inputs and make the line vanish — block them.
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const allowed =
+        /[0-9.]/.test(event.key) ||
+        (field === 'quantity' && (event.key === '+' || event.key === '=' || event.key === '-'));
+      if (!allowed) {
+        event.preventDefault();
+        return;
+      }
+    }
 
     if (field === 'quantity' && (event.key === '+' || event.key === '=')) {
       event.preventDefault();
@@ -982,7 +1026,9 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   onProductShortKey(productId: number): void {
     const product = this.productCache.get(productId) ?? this.products.find(p => p.productId === productId);
-    if (product) this.addProductFromPicker(product);
+    if (!product) return;
+    this.dismissProductPicker();
+    this.addProductFromPicker(product);
   }
 
   productLabel(productId: number | null): string {
@@ -1055,7 +1101,7 @@ export class SalesComponent implements OnInit, OnDestroy {
 
     if (this.partialPayAmount <= 0) {
       this.partialPayAmount = this.grandTotal;
-    } else if (this.partialPayAmount === this.lastSyncedGrandTotal) {
+    } else if (Math.abs(this.partialPayAmount - this.lastSyncedGrandTotal) < 0.009) {
       this.partialPayAmount = this.grandTotal;
     }
 
@@ -1344,9 +1390,16 @@ export class SalesComponent implements OnInit, OnDestroy {
   /** Small catalog for POS — never dump thousands of rows over the LAN. */
   private ensureProductsLoaded(force = false): void {
     if (!force && (this.products.length > 0 || this.productsLoading)) return;
+    this.reloadProductBrowse();
+  }
+
+  /** Force-load first browse page (ignores prior search result list). */
+  private reloadProductBrowse(): void {
     this.productsLoading = true;
     this.api
-      .get<PaginatedList<Record<string, unknown>>>('/products', { pageSize: ListPagination.pickerBrowsePageSize })
+      .get<PaginatedList<Record<string, unknown>>>('/products', {
+        pageSize: ListPagination.pickerBrowsePageSize
+      })
       .pipe(finalize(() => (this.productsLoading = false)))
       .subscribe({
         next: res => {
@@ -1355,7 +1408,10 @@ export class SalesComponent implements OnInit, OnDestroy {
               .map(item => this.mapProduct(item))
               .filter((p): p is ProductOption => p !== null)
           );
-          this.highlightedProductIndex = this.pickerProducts.length > 0 ? 0 : -1;
+          if (this.productPickerOpen) {
+            this.highlightedProductIndex = this.products.length > 0 ? 0 : -1;
+            this.scheduleLineProductPickerPosition();
+          }
         }
       });
   }
@@ -1758,8 +1814,9 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   closeView(): void {
     const params = this.route.snapshot.queryParams;
-    if (params['from'] === 'reports') {
-      this.router.navigate(['/reports']);
+    const from = params['from'];
+    if (typeof from === 'string' && from.startsWith('reports')) {
+      this.router.navigate([`/${from}`]);
       return;
     }
     if (params['from'] === 'sale-returns') {
@@ -1874,6 +1931,11 @@ export class SalesComponent implements OnInit, OnDestroy {
       this.form.patchValue({ locationId }, { emitEvent: false });
     }
 
+    // Keep cash “amount received” aligned before balance/customer checks.
+    if (this.paymentMode === 'cash') {
+      this.syncPaymentsFromMode();
+    }
+
     if (this.balanceTotal > 0 && !v.customerId && !this.pendingCustomerName?.trim()) {
       // Use dialog directly (not errorMessage/ui-alert) so we control focus after OK/Enter.
       void this.dialogs
@@ -1956,6 +2018,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.closePdfReceiptPreview();
     this.pdfReceiptLoading = true;
     this.showPdfReceiptPreview = true;
+    this.cdr.detectChanges();
 
     this.api
       .get<Record<string, unknown>>(`/sales/${saleId}`)
@@ -1976,8 +2039,7 @@ export class SalesComponent implements OnInit, OnDestroy {
               )
             )
           );
-        }),
-        finalize(() => (this.pdfReceiptLoading = false))
+        })
       )
       .subscribe({
         next: async ({ sale, company, footer }) => {
@@ -2029,11 +2091,16 @@ export class SalesComponent implements OnInit, OnDestroy {
           } catch {
             this.showPdfReceiptPreview = false;
             this.errorMessage = 'Could not create PDF receipt.';
+          } finally {
+            this.pdfReceiptLoading = false;
+            this.cdr.detectChanges();
           }
         },
         error: err => {
           this.showPdfReceiptPreview = false;
+          this.pdfReceiptLoading = false;
           this.errorMessage = getApiErrorMessage(err, 'Could not prepare digital receipt.');
+          this.cdr.detectChanges();
         }
       });
   }

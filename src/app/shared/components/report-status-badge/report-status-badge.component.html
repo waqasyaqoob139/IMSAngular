@@ -1,0 +1,11 @@
+<span
+  class="report-status-badge"
+  *ngIf="visible"
+  [class.report-status-badge--success]="resolvedTone === 'success'"
+  [class.report-status-badge--warning]="resolvedTone === 'warning'"
+  [class.report-status-badge--danger]="resolvedTone === 'danger'"
+  [class.report-status-badge--info]="resolvedTone === 'info'"
+  [class.report-status-badge--muted]="resolvedTone === 'muted'"
+  [class.report-status-badge--neutral]="resolvedTone === 'neutral'">
+  {{ displayLabel }}
+</span>

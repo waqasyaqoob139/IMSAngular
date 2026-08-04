@@ -29,6 +29,7 @@ import { StockLedgerComponent } from './features/inventory/stock-ledger/stock-le
 import { StockAdjustmentsComponent } from './features/inventory/stock-adjustments/stock-adjustments.component';
 import { StockTransfersComponent } from './features/inventory/stock-transfers/stock-transfers.component';
 import { VendorClaimsComponent } from './features/inventory/vendor-claims/vendor-claims.component';
+import { ReportsCatalogComponent } from './features/reports/reports-catalog/reports-catalog.component';
 import { ReportsHubComponent } from './features/reports/reports-hub/reports-hub.component';
 import { LedgersComponent } from './features/reports/ledgers/ledgers.component';
 import { CashBankComponent } from './features/reports/cash-bank/cash-bank.component';
@@ -69,7 +70,12 @@ const routes: Routes = [
       { path: 'inventory/adjustments', component: StockAdjustmentsComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.inventoryAdjustments) } },
       { path: 'inventory/claims', component: VendorClaimsComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.inventoryClaims) } },
       { path: 'inventory/transfers', component: StockTransfersComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.inventoryTransfers) } },
-      { path: 'reports', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary) } },
+      { path: 'reports', component: ReportsCatalogComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary) } },
+      { path: 'reports/sales', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'sales' } },
+      { path: 'reports/purchases', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'purchases' } },
+      { path: 'reports/stock', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'stock' } },
+      { path: 'reports/profit', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'profit' } },
+      { path: 'reports/expenses', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'expenses' } },
       { path: 'reports/ledgers', component: LedgersComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsLedgers) } },
       { path: 'reports/cash-bank', component: CashBankComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsCashBank) } },
       { path: 'settings', component: SettingsComponent, canActivate: [permissionGuard], data: { permission: PERMISSIONS.settings } },

@@ -3,6 +3,7 @@ import { finalize } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ExportPrintService } from '../../../core/services/export-print.service';
 import { SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
+import { ReportSummaryCard } from '../../../shared/components/report-summary/report-summary.component';
 import { formatAppDate } from '../../../core/utils/date-format';
 
 interface CashBankAccount {
@@ -43,6 +44,38 @@ export class CashBankComponent implements OnInit {
     return this.accounts.map(a => ({ value: a.accountId, label: a.accountName }));
   }
 
+  get selectedAccountName(): string {
+    return this.accounts.find(a => a.accountId === this.selectedAccountId)?.accountName || 'Account';
+  }
+
+  get selectedAccountBalance(): number {
+    return this.accounts.find(a => a.accountId === this.selectedAccountId)?.currentBalance ?? 0;
+  }
+
+  get reportTitle(): string {
+    return this.selectedAccountId ? `Cash & Bank Book — ${this.selectedAccountName}` : 'Cash & Bank Book';
+  }
+
+  get filterChips(): string[] {
+    const chips: string[] = [];
+    if (this.selectedAccountId) chips.push(`Account: ${this.selectedAccountName}`);
+    if (this.fromDate || this.toDate) {
+      chips.push(`Period: ${formatAppDate(this.fromDate) || '…'} – ${formatAppDate(this.toDate) || '…'}`);
+    }
+    return chips;
+  }
+
+  get accountSummaryCards(): ReportSummaryCard[] {
+    return this.accounts.map(a => ({
+      label: `${a.accountName} (${a.accountCode})`,
+      value: Number(a.currentBalance || 0).toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      }),
+      tone: a.isCashAccount ? 'success' : 'primary'
+    }));
+  }
+
   constructor(private api: ApiService, private exportPrint: ExportPrintService) {}
 
   ngOnInit(): void {
@@ -64,6 +97,56 @@ export class CashBankComponent implements OnInit {
       .subscribe({ next: res => (this.rows = res.data ?? []) });
   }
 
+  private exportColumns() {
+    return [
+      { header: 'Date', align: 'center' as const },
+      { header: 'Voucher' },
+      { header: 'Description' },
+      { header: 'Debit', align: 'right' as const },
+      { header: 'Credit', align: 'right' as const },
+      { header: 'Balance', align: 'right' as const }
+    ];
+  }
+
+  private buildExportRows(): Array<Array<string | number>> {
+    return this.rows.map(r => [
+      formatAppDate(r.entryDate),
+      r.reference || '—',
+      r.description || '—',
+      Number(r.debit).toFixed(2),
+      Number(r.credit).toFixed(2),
+      Number(r.balance).toFixed(2)
+    ]);
+  }
+
+  exportExcel(): void {
+    if (!this.rows.length) {
+      this.exportMessage = 'No rows to export.';
+      return;
+    }
+    this.exportPrint.exportReportExcel({
+      title: 'Cash & Bank Book',
+      filename: `Cash-Bank-${this.selectedAccountName}.xlsx`,
+      columns: this.exportColumns().map(c => c.header),
+      rows: this.buildExportRows(),
+      filters: this.filterChips
+    });
+    this.exportMessage = 'Excel downloaded.';
+  }
+
+  printReport(): void {
+    if (!this.rows.length) {
+      this.exportMessage = 'No rows to print.';
+      return;
+    }
+    this.exportPrint.printReport({
+      title: 'Cash & Bank Book',
+      columns: this.exportColumns(),
+      rows: this.buildExportRows(),
+      filters: this.filterChips
+    });
+  }
+
   async exportPdf(share = false): Promise<void> {
     if (this.exporting || !this.rows.length) {
       this.exportMessage = this.rows.length ? '' : 'No rows to export.';
@@ -71,30 +154,16 @@ export class CashBankComponent implements OnInit {
     }
     this.exporting = true;
     this.exportMessage = '';
-    const account = this.accounts.find(a => a.accountId === this.selectedAccountId);
-    const name = account?.accountName || 'Account';
     try {
       const result = await this.exportPrint.exportReportPdf({
         title: 'Cash & Bank Book',
-        subtitle: `${name}${this.fromDate || this.toDate ? ` · ${formatAppDate(this.fromDate) || '…'} – ${formatAppDate(this.toDate) || '…'}` : ''}`,
-        filename: `Cash-Bank-${name}.pdf`,
+        subtitle: `${this.selectedAccountName}${this.fromDate || this.toDate ? ` · ${formatAppDate(this.fromDate) || '…'} – ${formatAppDate(this.toDate) || '…'}` : ''}`,
+        filename: `Cash-Bank-${this.selectedAccountName}.pdf`,
         share,
-        columns: [
-          { header: 'Date' },
-          { header: 'Voucher' },
-          { header: 'Description' },
-          { header: 'Debit', align: 'right' },
-          { header: 'Credit', align: 'right' },
-          { header: 'Balance', align: 'right' }
-        ],
-        rows: this.rows.map(r => [
-          formatAppDate(r.entryDate),
-          r.reference,
-          r.description,
-          Number(r.debit).toFixed(2),
-          Number(r.credit).toFixed(2),
-          Number(r.balance).toFixed(2)
-        ])
+        filters: this.filterChips,
+        totalRecords: this.rows.length,
+        columns: this.exportColumns(),
+        rows: this.buildExportRows()
       });
       this.exportMessage =
         result === 'shared'

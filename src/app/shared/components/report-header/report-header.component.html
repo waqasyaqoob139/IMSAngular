@@ -1,0 +1,36 @@
+<header class="report-header" aria-label="Report header">
+  <div class="report-header__brand">
+    <div class="report-header__logo" *ngIf="displayLogoUrl; else initialsMark">
+      <img [src]="displayLogoUrl" [alt]="companyName" />
+    </div>
+    <ng-template #initialsMark>
+      <div class="report-header__mark" aria-hidden="true">{{ companyInitials }}</div>
+    </ng-template>
+    <div class="report-header__titles">
+      <div class="report-header__company">{{ companyName }}</div>
+      <h2 class="report-header__title">{{ title }}</h2>
+    </div>
+  </div>
+
+  <div class="report-header__meta">
+    <div class="report-header__meta-item">
+      <span class="report-header__meta-label">Generated</span>
+      <span class="report-header__meta-value">{{ displayGeneratedAt | appDate:'datetime' }}</span>
+    </div>
+    <div class="report-header__meta-item">
+      <span class="report-header__meta-label">By</span>
+      <span class="report-header__meta-value">{{ generatedBy }}</span>
+    </div>
+    <div class="report-header__meta-item" *ngIf="totalRecords !== null && totalRecords !== undefined">
+      <span class="report-header__meta-label">Records</span>
+      <span class="report-header__meta-value">{{ totalRecords | number }}</span>
+    </div>
+  </div>
+
+  <div class="report-header__filters" *ngIf="filters.length">
+    <span class="report-header__filters-label">Filters</span>
+    <div class="report-header__chips">
+      <span class="report-chip" *ngFor="let f of filters">{{ f }}</span>
+    </div>
+  </div>
+</header>

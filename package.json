@@ -19,6 +19,7 @@
     "@angular/router": "^21.2.0",
     "@popperjs/core": "^2.11.8",
     "bootstrap": "^5.3.8",
+    "flatpickr": "^4.6.13",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "rxjs": "~7.8.0",

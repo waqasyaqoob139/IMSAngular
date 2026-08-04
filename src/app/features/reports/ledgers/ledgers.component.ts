@@ -52,6 +52,22 @@ export class LedgersComponent implements OnInit {
     return mapNamedOptions(this.customers);
   }
 
+  get reportTitle(): string {
+    if (this.ledgerType === 'supplier') return 'Supplier Ledger';
+    if (this.ledgerType === 'product') return 'Product Ledger';
+    return 'Customer Ledger';
+  }
+
+  get filterChips(): string[] {
+    const chips: string[] = [this.reportTitle];
+    const partyName = this.partySelectOptions.find(o => o.value === this.partyId)?.label;
+    if (partyName) chips.push(`Party: ${partyName}`);
+    if (this.fromDate || this.toDate) {
+      chips.push(`Period: ${formatAppDate(this.fromDate) || '…'} – ${formatAppDate(this.toDate) || '…'}`);
+    }
+    return chips;
+  }
+
   constructor(
     private api: ApiService,
     private lookupsService: LookupsService,
@@ -106,6 +122,57 @@ export class LedgersComponent implements OnInit {
     }
   }
 
+  private buildExportRows(): Array<Array<string | number>> {
+    return this.rows.map(r => [
+      formatAppDate(r.entryDate),
+      r.reference || '—',
+      r.description || '—',
+      Number(r.debit).toFixed(2),
+      Number(r.credit).toFixed(2),
+      Number(r.balance).toFixed(2)
+    ]);
+  }
+
+  private exportColumns() {
+    return [
+      { header: 'Date', align: 'center' as const },
+      { header: 'Reference' },
+      { header: 'Description' },
+      { header: 'Debit', align: 'right' as const },
+      { header: 'Credit', align: 'right' as const },
+      { header: 'Balance', align: 'right' as const }
+    ];
+  }
+
+  exportExcel(): void {
+    if (!this.rows.length) {
+      this.exportMessage = 'No rows to export.';
+      return;
+    }
+    const partyName = this.partySelectOptions.find(o => o.value === this.partyId)?.label || 'Party';
+    this.exportPrint.exportReportExcel({
+      title: this.reportTitle,
+      filename: `${this.reportTitle.replace(/\s+/g, '-')}-${partyName}.xlsx`,
+      columns: this.exportColumns().map(c => c.header),
+      rows: this.buildExportRows(),
+      filters: this.filterChips
+    });
+    this.exportMessage = 'Excel downloaded.';
+  }
+
+  printReport(): void {
+    if (!this.rows.length) {
+      this.exportMessage = 'No rows to print.';
+      return;
+    }
+    this.exportPrint.printReport({
+      title: this.reportTitle,
+      columns: this.exportColumns(),
+      rows: this.buildExportRows(),
+      filters: this.filterChips
+    });
+  }
+
   async exportPdf(share = false): Promise<void> {
     if (this.exporting || !this.rows.length) {
       this.exportMessage = this.rows.length ? '' : 'No rows to export.';
@@ -115,34 +182,16 @@ export class LedgersComponent implements OnInit {
     this.exportMessage = '';
     const partyName =
       this.partySelectOptions.find(o => o.value === this.partyId)?.label || 'Party';
-    const title =
-      this.ledgerType === 'customer'
-        ? 'Customer Ledger'
-        : this.ledgerType === 'supplier'
-          ? 'Supplier Ledger'
-          : 'Product Ledger';
     try {
       const result = await this.exportPrint.exportReportPdf({
-        title,
+        title: this.reportTitle,
         subtitle: `${partyName}${this.fromDate || this.toDate ? ` · ${formatAppDate(this.fromDate) || '…'} – ${formatAppDate(this.toDate) || '…'}` : ''}`,
-        filename: `${title.replace(/\s+/g, '-')}-${partyName}.pdf`,
+        filename: `${this.reportTitle.replace(/\s+/g, '-')}-${partyName}.pdf`,
         share,
-        columns: [
-          { header: 'Date' },
-          { header: 'Reference' },
-          { header: 'Description' },
-          { header: 'Debit', align: 'right' },
-          { header: 'Credit', align: 'right' },
-          { header: 'Balance', align: 'right' }
-        ],
-        rows: this.rows.map(r => [
-          formatAppDate(r.entryDate),
-          r.reference,
-          r.description,
-          Number(r.debit).toFixed(2),
-          Number(r.credit).toFixed(2),
-          Number(r.balance).toFixed(2)
-        ])
+        filters: this.filterChips,
+        totalRecords: this.rows.length,
+        columns: this.exportColumns(),
+        rows: this.buildExportRows()
       });
       this.exportMessage =
         result === 'shared'

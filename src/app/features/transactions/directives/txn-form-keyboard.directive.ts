@@ -76,8 +76,12 @@ export class TxnFormKeyboardDirective implements OnInit, OnDestroy {
   private tryHandleProductShortKey(event: KeyboardEvent): boolean {
     if (!this.txnProductShortKeysEnabled || !this.txnProductShortKeyMap) return false;
     if (!isProductShortKeyEvent(event)) return false;
-    if (isTextEntryTarget(event.target)) return false;
     if (document.querySelector('.product-browse')) return false;
+
+    const target = event.target as HTMLElement | null;
+    if (target && isTextEntryTarget(target) && !this.allowShortKeyOnTextTarget(target)) {
+      return false;
+    }
 
     const key = normalizeProductShortKey(event.key);
     if (!key) return false;
@@ -88,5 +92,17 @@ export class TxnFormKeyboardDirective implements OnInit, OnDestroy {
     event.stopPropagation();
     this.txnProductShortKey.emit(productId);
     return true;
+  }
+
+  /**
+   * When short keys are on: allow them on empty product search (and non-text targets),
+   * but never while editing qty/price so the user can type freely there.
+   */
+  private allowShortKeyOnTextTarget(el: HTMLElement): boolean {
+    if (el.getAttribute('data-txn-focus') === 'product-search') {
+      const value = (el as HTMLInputElement).value?.trim() ?? '';
+      return value.length === 0;
+    }
+    return false;
   }
 }

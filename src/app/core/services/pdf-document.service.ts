@@ -50,6 +50,14 @@ export interface PdfReportOptions {
   rows: Array<Array<string | number>>;
   summaryLines?: Array<{ label: string; value: string }>;
   filename: string;
+  /** Applied filter chips shown under the subtitle. */
+  filters?: string[];
+  /** User who generated the report. */
+  generatedBy?: string | null;
+  /** Explicit record count; defaults to rows.length. */
+  totalRecords?: number;
+  /** Force orientation; defaults to landscape when columns > 6. */
+  orientation?: 'portrait' | 'landscape';
 }
 
 type JsPdfCtor = typeof import('jspdf').jsPDF;
@@ -305,26 +313,36 @@ export class PdfDocumentService {
 
   async buildReportPdf(options: PdfReportOptions): Promise<Blob> {
     const { jsPDF, autoTable } = await this.loadPdfLibs();
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const colCount = options.columns.length;
+    const orientation =
+      options.orientation ?? (colCount > 6 ? 'landscape' : 'portrait');
+    const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
     const pageW = doc.internal.pageSize.getWidth();
-    const margin = 14;
-    let y = 16;
+    const pageH = doc.internal.pageSize.getHeight();
+    const margin = 12;
+    let y = 14;
 
     doc.setFillColor(...this.brand);
-    doc.rect(0, 0, pageW, 8, 'F');
+    doc.rect(0, 0, pageW, 10, 'F');
 
     const companyName = options.company?.tradeName || options.company?.companyName;
     if (companyName) {
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(11);
-      doc.text(String(companyName), margin, 5.5);
+      doc.text(String(companyName), margin, 6.5);
     }
+
+    const generatedLabel = `Generated ${new Date().toLocaleString()}`;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(255, 255, 255);
+    doc.text(generatedLabel, pageW - margin, 6.5, { align: 'right' });
 
     y = 18;
     doc.setTextColor(...this.ink);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(16);
+    doc.setFontSize(15);
     doc.text(options.title, margin, y);
     y += 6;
 
@@ -336,57 +354,87 @@ export class PdfDocumentService {
       y += 5;
     }
 
-    doc.setFontSize(8);
-    doc.setTextColor(...this.muted);
-    doc.text(`Generated ${new Date().toLocaleString()}`, pageW - margin, 18, { align: 'right' });
+    const metaBits: string[] = [];
+    if (options.generatedBy) metaBits.push(`By: ${options.generatedBy}`);
+    const recordCount = options.totalRecords ?? options.rows.length;
+    metaBits.push(`Records: ${recordCount}`);
+    if (metaBits.length) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...this.muted);
+      doc.text(metaBits.join('   ·   '), margin, y);
+      y += 5;
+    }
+
+    if (options.filters?.length) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...this.muted);
+      const filterText = `Filters: ${options.filters.join(' | ')}`;
+      const filterLines = doc.splitTextToSize(filterText, pageW - margin * 2);
+      doc.text(filterLines, margin, y);
+      y += filterLines.length * 3.6 + 1;
+    }
 
     if (options.summaryLines?.length) {
-      y += 2;
+      y += 1;
+      doc.setFillColor(...this.brandSoft);
+      const boxH = options.summaryLines.length * 5 + 4;
+      doc.roundedRect(margin, y - 3, pageW - margin * 2, boxH, 1.5, 1.5, 'F');
       options.summaryLines.forEach(line => {
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(9);
         doc.setTextColor(...this.muted);
-        doc.text(line.label, margin, y);
+        doc.text(line.label, margin + 3, y);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(...this.ink);
-        doc.text(line.value, pageW - margin, y, { align: 'right' });
+        doc.text(line.value, pageW - margin - 3, y, { align: 'right' });
         y += 5;
       });
-      y += 2;
+      y += 4;
     }
 
     const aligns = options.columns.map(c => c.align || 'left');
     autoTable(doc, {
       startY: y,
-      margin: { left: margin, right: margin },
+      margin: { left: margin, right: margin, bottom: 14 },
       theme: 'striped',
+      showHead: 'everyPage',
       headStyles: {
-        fillColor: this.brand,
+        fillColor: this.tableHead,
         textColor: 255,
         fontStyle: 'bold',
-        fontSize: 8
+        fontSize: 8,
+        halign: 'left'
       },
       styles: {
         fontSize: 8,
         textColor: this.ink,
-        cellPadding: 2.2
+        cellPadding: 2.1,
+        overflow: 'linebreak',
+        valign: 'middle'
       },
       alternateRowStyles: {
-        fillColor: [245, 249, 252]
+        fillColor: this.tableStripe
       },
       head: [options.columns.map(c => c.header)],
-      body: options.rows.map(r => r.map(c => String(c ?? ''))),
+      body: options.rows.map(r => r.map(c => String(c ?? '—'))),
       columnStyles: Object.fromEntries(aligns.map((align, i) => [i, { halign: align }]))
     });
 
     const pageCount = doc.getNumberOfPages();
     for (let i = 1; i <= pageCount; i++) {
       doc.setPage(i);
+      doc.setDrawColor(...this.border);
+      doc.setLineWidth(0.3);
+      doc.line(margin, pageH - 11, pageW - margin, pageH - 11);
       doc.setFontSize(8);
       doc.setTextColor(...this.muted);
-      doc.text(`Page ${i} of ${pageCount}`, pageW / 2, doc.internal.pageSize.getHeight() - 8, {
-        align: 'center'
-      });
+      doc.text(options.title, margin, pageH - 7);
+      doc.text(`Page ${i} of ${pageCount}`, pageW / 2, pageH - 7, { align: 'center' });
+      if (companyName) {
+        doc.text(String(companyName), pageW - margin, pageH - 7, { align: 'right' });
+      }
     }
 
     return doc.output('blob');

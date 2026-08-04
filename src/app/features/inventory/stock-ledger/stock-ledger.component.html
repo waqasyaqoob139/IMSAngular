@@ -1,44 +1,92 @@
-<div class="page-shell">
-  <div class="page-header">
-    <h4>Stock Ledger</h4>
-  </div>
-  <div class="content-panel">
-    <div class="toolbar">
-      <app-searchable-select
-        class="txn-list-search"
-        [(ngModel)]="productId"
-        [items]="productSelectOptions"
-        [wide]="true"
-        [small]="true"
-        [nullable]="true"
-        nullLabel="All products"
-        [serverFilter]="true"
-        (searchChange)="onProductSearch($event)" />
-      <app-searchable-select
-        [(ngModel)]="locationId"
-        [items]="locationSelectOptions"
-        [small]="true"
-        [nullable]="true"
-        nullLabel="All locations" />
-      <input type="date" class="form-control form-control-sm" [(ngModel)]="fromDate" />
-      <input type="date" class="form-control form-control-sm" [(ngModel)]="toDate" />
-      <button class="btn btn-primary btn-sm" (click)="onSearch()" [disabled]="loading">Apply</button>
+<div class="page-shell report-page report-workspace">
+  <div class="report-workspace__topbar">
+    <div class="report-workspace__topbar-left">
+      <a routerLink="/reports/stock" class="btn btn-link btn-sm report-workspace__back" aria-label="Back to Stock Report">←</a>
+      <div class="report-workspace__titles">
+        <div class="report-workspace__title">Stock Ledger</div>
+        <div class="report-workspace__subtitle">
+          {{ pagination.totalCount }} movement{{ pagination.totalCount === 1 ? '' : 's' }}
+        </div>
+      </div>
     </div>
+  </div>
+
+  <div *ngIf="exportMessage" class="alert alert-success py-2">{{ exportMessage }}</div>
+
+  <div class="report-workspace__band">
+    <div class="report-workspace__toolbar">
+      <div class="report-workspace__toolbar-filters">
+        <app-searchable-select
+          class="report-filter--wide"
+          [(ngModel)]="productId"
+          [items]="productSelectOptions"
+          [small]="true"
+          [nullable]="true"
+          nullLabel="All products"
+          [serverFilter]="true"
+          (searchChange)="onProductSearch($event)" />
+
+        <app-searchable-select
+          [(ngModel)]="locationId"
+          [items]="locationSelectOptions"
+          [small]="true"
+          [nullable]="true"
+          nullLabel="All locations" />
+
+        <app-date-picker [(ngModel)]="fromDate" ariaLabel="From date" />
+        <app-date-picker [(ngModel)]="toDate" ariaLabel="To date" />
+
+        <button type="button" class="btn btn-primary btn-sm" (click)="onSearch()" [disabled]="loading">
+          Apply
+        </button>
+      </div>
+
+      <div class="report-workspace__toolbar-actions">
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="printReport()" [disabled]="loading || !rows.length">
+          Print
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="exportExcel()" [disabled]="loading || !rows.length">
+          Excel
+        </button>
+        <button type="button" class="btn btn-outline-primary btn-sm" (click)="exportPdf(false)" [disabled]="loading || exporting || !rows.length">
+          PDF
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" (click)="exportPdf(true)" [disabled]="loading || exporting || !rows.length" title="Share PDF (WhatsApp)">
+          Share
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="report-workspace__tableStage">
     <div *ngIf="loading" class="loading-row">Loading...</div>
-    <div class="data-table-wrap" *ngIf="!loading">
-      <table class="data-table">
+
+    <div class="data-table-wrap report-table-wrap report-table-wrap--scroll" *ngIf="!loading">
+      <table class="data-table report-table">
+        <colgroup>
+          <col style="width: 9rem" />
+          <col />
+          <col style="width: 12rem" />
+          <col style="width: 8.5rem" />
+          <col style="width: 8rem" />
+          <col style="width: 7.25rem" />
+          <col style="width: 7.25rem" />
+          <col style="width: 8rem" />
+          <col style="width: 8.5rem" />
+          <col style="width: 9.5rem" />
+        </colgroup>
         <thead>
           <tr>
-            <th>Date</th>
-            <th>Product</th>
-            <th>Location</th>
-            <th>Type</th>
-            <th>Ref</th>
-            <th>In</th>
-            <th>Out</th>
-            <th>Balance</th>
-            <th>Cost</th>
-            <th>Created By</th>
+            <th class="text-center">Date</th>
+            <th class="text-start">Product</th>
+            <th class="text-start">Location</th>
+            <th class="text-start">Type</th>
+            <th class="text-start">Ref</th>
+            <th class="text-end">In</th>
+            <th class="text-end">Out</th>
+            <th class="text-end">Balance</th>
+            <th class="text-end">Cost</th>
+            <th class="text-start">Created By</th>
           </tr>
         </thead>
         <tbody>
@@ -46,25 +94,27 @@
             <td colspan="10">No movements found.</td>
           </tr>
           <tr *ngFor="let r of rows">
-            <td>{{ r.movementDate | appDate:'datetime' }}</td>
-            <td>{{ r.productName }}</td>
-            <td>{{ r.locationName }}</td>
-            <td>{{ r.movementType }}</td>
-            <td>{{ r.referenceType }}-{{ r.referenceId }}</td>
-            <td>{{ r.quantityIn }}</td>
-            <td>{{ r.quantityOut }}</td>
-            <td>{{ r.balanceQuantity }}</td>
-            <td>{{ r.totalCost | number:'1.2-2' }}</td>
-            <td>{{ r.createdByUsername || '—' }}</td>
+            <td class="text-center">{{ r.movementDate | appDate:'datetime' }}</td>
+            <td class="text-start" [title]="r.productName">{{ r.productName | displayEmpty }}</td>
+            <td class="text-start" [title]="r.locationName">{{ r.locationName | displayEmpty }}</td>
+            <td class="text-start" [title]="r.movementType">{{ r.movementType | displayEmpty }}</td>
+            <td class="text-start">{{ r.referenceType }}-{{ r.referenceId }}</td>
+            <td class="text-end">{{ r.quantityIn | number:'1.0-2' }}</td>
+            <td class="text-end">{{ r.quantityOut | number:'1.0-2' }}</td>
+            <td class="text-end"><strong>{{ r.balanceQuantity | number:'1.0-2' }}</strong></td>
+            <td class="text-end">{{ r.totalCost | number:'1.2-2' }}</td>
+            <td class="text-start report-cell-truncate" [title]="r.createdByUsername || ''">{{ r.createdByUsername | displayEmpty }}</td>
           </tr>
         </tbody>
       </table>
-      <app-list-pagination
-        [pagination]="pagination"
-        [loading]="loading"
-        (pageChange)="onPageChange($event)"
-        (pageSizeChange)="onPageSizeChange($event)">
-      </app-list-pagination>
     </div>
+
+    <app-list-pagination
+      *ngIf="!loading"
+      [pagination]="pagination"
+      [loading]="loading"
+      (pageChange)="onPageChange($event)"
+      (pageSizeChange)="onPageSizeChange($event)">
+    </app-list-pagination>
   </div>
 </div>

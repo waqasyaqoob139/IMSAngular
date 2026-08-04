@@ -1,4 +1,101 @@
 @use 'app/features/hr/hr-shared';
+@use 'styles/reports';
+@import 'flatpickr/dist/flatpickr.min.css';
+
+/* Flatpickr re-skinned to match Bootstrap 5 controls across the app */
+.flatpickr-calendar {
+  border: 1px solid var(--ims-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 0.75rem 1.75rem rgba(15, 23, 42, 0.16);
+  font-family: inherit;
+  overflow: hidden;
+}
+
+.flatpickr-months {
+  background: var(--ims-surface);
+  border-bottom: 1px solid var(--ims-border);
+  padding: 0.25rem 0.25rem 0.1rem;
+}
+
+.flatpickr-current-month {
+  font-size: 0.8125rem;
+  padding-top: 0.45rem;
+}
+
+.flatpickr-current-month .flatpickr-monthDropdown-months,
+.flatpickr-current-month input.cur-year {
+  font-weight: 600;
+  color: var(--ims-text);
+}
+
+.flatpickr-current-month .flatpickr-monthDropdown-months:hover,
+.flatpickr-current-month input.cur-year:hover,
+.flatpickr-current-month .flatpickr-monthDropdown-months:focus,
+.flatpickr-current-month input.cur-year:focus {
+  background: var(--ims-primary-soft);
+  border-radius: 0.35rem;
+}
+
+.flatpickr-months .flatpickr-prev-month,
+.flatpickr-months .flatpickr-next-month {
+  top: 0.2rem;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--ims-text-muted);
+}
+
+.flatpickr-months .flatpickr-prev-month:hover,
+.flatpickr-months .flatpickr-next-month:hover {
+  background: var(--ims-primary-soft);
+  color: var(--ims-primary-dark);
+}
+
+.flatpickr-weekdays {
+  background: var(--ims-primary-soft);
+}
+
+span.flatpickr-weekday {
+  color: var(--ims-text-muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.flatpickr-day {
+  border-radius: 0.35rem;
+  color: var(--ims-text);
+  font-weight: 500;
+}
+
+.flatpickr-day:hover {
+  background: var(--ims-primary-soft);
+  border-color: var(--ims-primary-soft);
+}
+
+.flatpickr-day.today {
+  border-color: var(--ims-primary);
+}
+
+.flatpickr-day.selected,
+.flatpickr-day.startRange,
+.flatpickr-day.endRange {
+  background: var(--ims-primary);
+  border-color: var(--ims-primary);
+}
+
+.flatpickr-day.inRange {
+  background: rgba(var(--ims-primary-rgb), 0.12);
+  border-color: rgba(var(--ims-primary-rgb), 0.08);
+  box-shadow: none;
+}
+
+.flatpickr-time input:hover,
+.flatpickr-time .flatpickr-am-pm:hover,
+.flatpickr-time input:focus,
+.flatpickr-time .flatpickr-am-pm:focus {
+  background: var(--ims-primary-soft);
+}
 
 /* InvBMS — steel blue shades theme */
 :root {

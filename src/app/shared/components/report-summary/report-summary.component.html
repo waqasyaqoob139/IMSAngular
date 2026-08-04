@@ -1,0 +1,20 @@
+<section class="report-summary" *ngIf="cards.length" aria-label="Report summary">
+  <div class="report-summary__head" *ngIf="title">
+    <h3 class="report-summary__title">{{ title }}</h3>
+  </div>
+  <div class="report-summary__grid">
+    <article
+      class="stat-card"
+      *ngFor="let card of cards"
+      [class.stat-card--primary]="card.tone === 'primary'"
+      [class.stat-card--success]="card.tone === 'success'"
+      [class.stat-card--danger]="card.tone === 'danger'"
+      [class.stat-card--muted]="card.tone === 'muted'"
+      [class.stat-card--warning]="card.tone === 'warning'"
+      [class.stat-card--emphasize]="card.emphasize">
+      <span>{{ card.label }}</span>
+      <strong>{{ card.value }}</strong>
+      <small class="stat-card__hint" *ngIf="card.hint">{{ card.hint }}</small>
+    </article>
+  </div>
+</section>

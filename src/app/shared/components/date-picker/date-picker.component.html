@@ -1,0 +1,23 @@
+<div class="ims-date-picker" [class.ims-date-picker--sm]="small">
+  <input
+    #inputRef
+    type="text"
+    class="form-control"
+    [class.form-control-sm]="small"
+    [attr.aria-label]="ariaLabel"
+    [placeholder]="placeholder"
+    [disabled]="disabled"
+    (blur)="handleBlur()" />
+  <button
+    type="button"
+    class="btn btn-outline-secondary ims-date-picker__btn"
+    [class.btn-sm]="small"
+    [disabled]="disabled"
+    (click)="openPicker($event)"
+    aria-label="Open calendar">
+    <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d="M11.5 1a.5.5 0 0 1 .5.5V2h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h1v-.5a.5.5 0 0 1 1 0V2h6v-.5a.5.5 0 0 1 .5-.5ZM2 6v6a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6H2Zm1-3a1 1 0 0 0-1 1v1h12V4a1 1 0 0 0-1-1H3Zm2.5 4.75a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm2.5 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm2.5 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5ZM5.5 10.25a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm2.5 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm2.5 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/>
+    </svg>
+  </button>
+</div>
+

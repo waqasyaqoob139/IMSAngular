@@ -1,0 +1,30 @@
+:host {
+  display: block;
+  margin-bottom: 1rem;
+}
+
+.report-summary__head {
+  margin-bottom: 0.55rem;
+}
+
+.report-summary__title {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ims-text-muted);
+}
+
+.report-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+  gap: 0.65rem;
+}
+
+.stat-card__hint {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.68rem;
+  color: var(--ims-text-muted);
+}

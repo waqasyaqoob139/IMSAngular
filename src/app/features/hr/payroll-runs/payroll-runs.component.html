@@ -82,7 +82,7 @@
           </div>
           <div class="col-md-4">
             <label class="form-label">Pay through *</label>
-            <input type="date" class="form-control" formControlName="payThrough" />
+            <app-date-picker formControlName="payThrough"></app-date-picker>
             <small class="text-muted">Last day included in this payroll</small>
           </div>
           <div class="col-md-4">
@@ -158,7 +158,7 @@
       <div class="row g-2 align-items-end">
         <div class="col-md-4">
           <label class="form-label">Pay through</label>
-          <input type="date" class="form-control" [(ngModel)]="detail.periodEnd" [min]="detail.periodStart" (ngModelChange)="onPeriodEndChange()" />
+          <app-date-picker [(ngModel)]="detail.periodEnd" [minDate]="detail.periodStart" (ngModelChange)="onPeriodEndChange()"></app-date-picker>
         </div>
         <div class="col-md-8">
           <p class="text-muted small mb-0">Salaries recalculate for <strong>{{ periodDayCount }} days</strong> when you change this date.</p>

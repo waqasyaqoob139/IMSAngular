@@ -121,7 +121,7 @@
           <div class="d-flex flex-wrap align-items-end gap-2">
             <div>
               <label class="form-label small mb-1">Payment date</label>
-              <input type="date" class="form-control form-control-sm" [(ngModel)]="correctedDate" [disabled]="savingCorrection" />
+              <app-date-picker [(ngModel)]="correctedDate" [disabled]="savingCorrection" />
             </div>
             <div>
               <label class="form-label small mb-1">Amount</label>
@@ -185,7 +185,7 @@
           </div>
           <div class="col-md-3">
             <label class="form-label">Date *</label>
-            <input type="date" class="form-control" formControlName="paymentDate" />
+            <app-date-picker formControlName="paymentDate"></app-date-picker>
           </div>
           <div class="col-md-3">
             <label class="form-label">Amount *</label>

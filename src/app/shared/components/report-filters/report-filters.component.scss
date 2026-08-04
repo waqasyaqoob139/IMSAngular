@@ -1,0 +1,38 @@
+:host {
+  display: block;
+  margin-bottom: 1rem;
+}
+
+.report-filters-panel {
+  background: var(--ims-surface);
+  border: 1px solid var(--ims-border);
+  border-radius: var(--ims-radius);
+  overflow: hidden;
+}
+
+.report-filters-panel__head {
+  padding: 0.55rem 1rem;
+  background: var(--ims-primary-soft);
+  border-bottom: 1px solid var(--ims-border);
+}
+
+.report-filters-panel__title {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ims-primary-dark);
+}
+
+.report-filters-panel__body {
+  padding: 0.85rem 1rem;
+}
+
+:host ::ng-deep .toolbar {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}

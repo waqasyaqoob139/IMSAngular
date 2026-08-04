@@ -57,14 +57,13 @@
             <span class="dash-highlight__label">{{ salesHighlightLabel }}</span>
             <div class="dash-date-picker">
               <label class="visually-hidden" for="dash-date">View date</label>
-              <input
+              <app-date-picker
                 id="dash-date"
-                type="date"
-                class="form-control form-control-sm dash-date-picker__input"
+                class="dash-date-picker__input"
                 [ngModel]="selectedDate"
                 (ngModelChange)="onSelectedDateChange($event)"
                 [disabled]="dashboardLoading"
-                title="View date" />
+                ariaLabel="View date"></app-date-picker>
               <button
                 type="button"
                 class="dash-date-picker__today"

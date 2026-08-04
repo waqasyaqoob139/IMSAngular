@@ -1,0 +1,42 @@
+:host {
+  display: inline-flex;
+}
+
+.report-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  background: var(--ims-primary-soft);
+  color: var(--ims-primary-dark);
+}
+
+.report-status-badge--success {
+  background: #e6f6ef;
+  color: #1f7a55;
+}
+
+.report-status-badge--warning {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.report-status-badge--danger {
+  background: #fde8e8;
+  color: #b42318;
+}
+
+.report-status-badge--info {
+  background: var(--ims-primary-soft);
+  color: var(--ims-primary-dark);
+}
+
+.report-status-badge--muted,
+.report-status-badge--neutral {
+  background: #f1f5f9;
+  color: var(--ims-text-muted);
+}
