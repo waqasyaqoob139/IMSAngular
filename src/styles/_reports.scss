@@ -13,14 +13,11 @@
 }
 
 .report-workspace {
+  box-sizing: border-box;
   padding: 0.25rem 0.5rem;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  /* Keep report pages within viewport to prevent page-level scrolling. */
-  height: calc(100vh - 52px);
-  min-height: 0;
-  overflow: hidden;
 
   /* Searchable selects default to width:100% globally — keep filters inline. */
   app-searchable-select {
@@ -172,30 +169,7 @@
 }
 
 .report-workspace__tableStage {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.report-workspace .report-table-wrap {
-  height: auto;
-  flex: 1;
-  min-height: 0;
-  max-height: none;
-}
-
-.report-workspace .data-table-wrap {
-  max-height: none;
-  overflow: auto;
-}
-
-.report-table-wrap--scroll {
-  flex: 1;
-  min-height: 0;
-  height: auto !important;
-  overflow: auto;
+  /* natural document flow — no flex fill, no inner scroll */
 }
 
 .report-section {
@@ -335,9 +309,9 @@
   font-size: 0.78rem;
 }
 
-/* Report tables */
-.report-table-wrap,
-.report-page .data-table-wrap {
+/* Report tables — catalog / detail pages (not the hub workspace) */
+.report-page:not(.report-workspace) .report-table-wrap,
+.report-page:not(.report-workspace) .data-table-wrap {
   border: 1px solid var(--ims-border);
   border-radius: var(--ims-radius);
   background: var(--ims-surface);
@@ -345,17 +319,27 @@
   max-height: min(70vh, 44rem);
 }
 
+/* Workspace reports: page scrolls — never a scroll box around the table */
+.report-workspace .report-table-wrap,
+.report-workspace .data-table-wrap {
+  border: 1px solid var(--ims-border);
+  border-radius: var(--ims-radius);
+  background: var(--ims-surface);
+  overflow: visible !important;
+  max-height: none !important;
+  height: auto !important;
+}
+
+.report-page .data-table thead th,
+.data-table.report-table thead th {
+  background: var(--ims-table-head);
+  color: #fff;
+  border-color: var(--ims-table-head);
+  border-bottom-color: var(--ims-primary-dark);
+}
+
 .report-page .data-table,
 .data-table.report-table {
-  thead th {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: var(--ims-table-head);
-    color: #fff;
-    border-color: var(--ims-table-head);
-    border-bottom-color: var(--ims-primary-dark);
-  }
 
   tbody tr:nth-child(even):not(.empty-row):not(.row-totals):not(.row-muted) td {
     background: var(--ims-table-stripe);
@@ -402,8 +386,9 @@
 }
 
 .report-workspace .data-table {
-  table-layout: fixed;
-  min-width: 100%;
+  table-layout: auto;
+  width: 100%;
+  min-width: 0;
 }
 
 .report-workspace .data-table thead th {
@@ -423,9 +408,9 @@
   vertical-align: middle;
 }
 
-/* Prevent column overlap in all report tables. */
-.report-workspace .report-table th,
-.report-workspace .report-table td {
+/* Prevent column overlap in all report tables (fixed layout only). */
+.report-page:not(.report-workspace) .report-table th,
+.report-page:not(.report-workspace) .report-table td {
   max-width: 0;
 }
 
@@ -578,6 +563,13 @@
 }
 
 @media (max-width: 767.98px) {
+  /* Beat global .data-table-wrap mobile scroll — reports use page scroll only */
+  .report-workspace .data-table-wrap,
+  .report-workspace .report-table-wrap {
+    overflow: visible;
+    max-height: none;
+  }
+
   .report-export-actions {
     width: 100%;
   }

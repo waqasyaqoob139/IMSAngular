@@ -106,6 +106,20 @@ export function adjacentPaymentMode(
   return modes[next];
 }
 
+export function isNumpadKeyEvent(event: KeyboardEvent): boolean {
+  if (typeof event.location === 'number' && event.location === KeyboardEvent.DOM_KEY_LOCATION_NUMPAD) {
+    return true;
+  }
+  return event.code.startsWith('Numpad');
+}
+
+/** Top-row 0–9 (not numpad). Used as product short keys when short-key mode is on. */
+export function isMainKeyboardDigitKeyEvent(event: KeyboardEvent): boolean {
+  if (isNumpadKeyEvent(event)) return false;
+  if (/^Digit[0-9]$/.test(event.code)) return true;
+  return event.key.length === 1 && /^[0-9]$/.test(event.key);
+}
+
 export function isTextEntryTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el) return false;
@@ -138,5 +152,7 @@ export function buildProductShortKeyMap(
 export function isProductShortKeyEvent(event: KeyboardEvent): boolean {
   if (event.ctrlKey || event.metaKey || event.altKey) return false;
   if (event.key.length !== 1) return false;
+  // Numpad digits edit qty/price; only main-keyboard alphanumerics are short keys.
+  if (isNumpadKeyEvent(event)) return false;
   return normalizeProductShortKey(event.key) !== null;
 }

@@ -194,7 +194,29 @@
                   <span class="txn-head__type">{{ editingPurchaseId ? ('Edit Purchase ' + editingPurchaseNumber) : 'Purchase' }}</span>
                   <span class="pos-draft-chip" *ngIf="!editingPurchaseId && oppositeDraftHint">{{ oppositeDraftHint }}</span>
                 </div>
-                <button type="button" class="btn btn-outline-secondary btn-sm" (click)="openList()" [disabled]="saving">Purchases List</button>
+                <div class="paused-bills paused-bills--inline" *ngIf="!editingPurchaseId && pausedPurchasesList.length">
+                  <span class="paused-bills__heading">Paused</span>
+                  <div class="paused-bills__chip" *ngFor="let d of pausedPurchasesList; trackBy: trackPausedBill">
+                    <span class="paused-bills__text" [title]="d.partyName + ' — ' + d.lineCount + ' items, total ' + (d.grandTotal | number:'1.2-2')">
+                      <strong>{{ d.partyName }}</strong>
+                      <span class="paused-bills__meta">{{ d.lineCount }} items · {{ d.grandTotal | number:'1.2-2' }}</span>
+                    </span>
+                    <span class="paused-bills__actions">
+                      <button type="button" class="paused-bills__btn paused-bills__btn--resume" (click)="resumePausedPurchase(d.id, $event)">Resume</button>
+                      <button type="button" class="paused-bills__btn paused-bills__btn--delete" (click)="deletePausedPurchase(d.id, $event)" title="Delete paused bill">Delete</button>
+                    </span>
+                  </div>
+                </div>
+                <div class="txn-head__actions">
+                  <button type="button" class="btn btn-outline-warning btn-sm"
+                    *ngIf="!editingPurchaseId"
+                    (click)="pauseAndNew()"
+                    [disabled]="saving || filledLineIndices.length === 0"
+                    title="Pause this bill and start a new one">
+                    Pause &amp; New
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" (click)="openList()" [disabled]="saving">Purchases List</button>
+                </div>
               </div>
             </div>
             <div class="section-card__body invoice-fields-row">

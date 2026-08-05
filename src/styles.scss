@@ -178,7 +178,6 @@ h4 {
 
 /* ── Page layout ── */
 .page-content {
-  min-height: calc(100vh - 52px);
   background: var(--ims-body-bg);
 }
 
@@ -450,6 +449,109 @@ h4 {
 .txn-head__list-btn {
   font-weight: 600;
   flex-shrink: 0;
+}
+
+.txn-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.paused-bills--inline {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 0;
+  overflow-x: visible;
+}
+
+.paused-bills__heading {
+  flex-shrink: 0;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: #92400e;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.paused-bills__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+  padding: 0.2rem 0.25rem 0.2rem 0.5rem;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 999px;
+}
+
+.paused-bills__text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  min-width: 0;
+  font-size: 0.8125rem;
+  line-height: 1.2;
+  white-space: nowrap;
+
+  strong {
+    max-width: 6.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+  }
+}
+
+.paused-bills__meta {
+  color: var(--ims-text-muted, #64748b);
+  font-size: 0.75rem;
+}
+
+.paused-bills__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex-shrink: 0;
+  padding-left: 0.15rem;
+  border-left: 1px solid #fde68a;
+}
+
+.paused-bills__btn {
+  border: none;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+
+  &--resume {
+    color: #fff;
+    background: var(--ims-primary, #2563eb);
+
+    &:hover {
+      background: var(--ims-primary-dark, #1d4ed8);
+    }
+  }
+
+  &--delete {
+    color: #b91c1c;
+    background: #fff;
+    border: 1px solid #fecaca;
+
+    &:hover {
+      color: #fff;
+      background: #dc2626;
+      border-color: #dc2626;
+    }
+  }
 }
 
 .txn-form-bar {
@@ -1283,7 +1385,7 @@ app-searchable-select.searchable-select--wide {
 }
 
 /* ── Data table ── */
-.data-table-wrap {
+.data-table-wrap:not(.report-table-wrap) {
   overflow-x: auto;
 }
 
@@ -1583,7 +1685,7 @@ body.ims-mobile-menu-open {
     }
   }
 
-  .data-table-wrap {
+  .data-table-wrap:not(.report-table-wrap) {
     width: 100%;
     max-width: 100%;
     overflow-x: auto;

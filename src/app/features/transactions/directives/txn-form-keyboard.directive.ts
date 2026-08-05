@@ -9,7 +9,12 @@ import {
   OnInit,
   Output
 } from '@angular/core';
-import { isProductShortKeyEvent, isTextEntryTarget, normalizeProductShortKey } from '../../../core/utils/txn-keyboard';
+import {
+  isNumpadKeyEvent,
+  isProductShortKeyEvent,
+  isTextEntryTarget,
+  normalizeProductShortKey
+} from '../../../core/utils/txn-keyboard';
 
 @Directive({
   selector: '[appTxnFormKeyboard]',
@@ -79,7 +84,7 @@ export class TxnFormKeyboardDirective implements OnInit, OnDestroy {
     if (document.querySelector('.product-browse')) return false;
 
     const target = event.target as HTMLElement | null;
-    if (target && isTextEntryTarget(target) && !this.allowShortKeyOnTextTarget(target)) {
+    if (target && isTextEntryTarget(target) && !this.allowShortKeyOnTextTarget(target, event)) {
       return false;
     }
 
@@ -95,14 +100,19 @@ export class TxnFormKeyboardDirective implements OnInit, OnDestroy {
   }
 
   /**
-   * When short keys are on: allow them on empty product search (and non-text targets),
-   * but never while editing qty/price so the user can type freely there.
+   * When short keys are on:
+   * - Empty product search → main-keyboard short keys
+   * - Qty/price → main-keyboard short keys; numpad stays for numeric entry
    */
-  private allowShortKeyOnTextTarget(el: HTMLElement): boolean {
+  private allowShortKeyOnTextTarget(el: HTMLElement, event: KeyboardEvent): boolean {
+    if (isNumpadKeyEvent(event)) return false;
+
     if (el.getAttribute('data-txn-focus') === 'product-search') {
       const value = (el as HTMLInputElement).value?.trim() ?? '';
       return value.length === 0;
     }
-    return false;
+
+    const field = el.getAttribute('data-line-field');
+    return field === 'quantity' || field === 'unitPrice' || field === 'unitCost';
   }
 }

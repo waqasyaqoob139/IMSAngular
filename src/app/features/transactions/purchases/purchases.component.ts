@@ -24,6 +24,8 @@ import {
   focusTxnElement,
   focusTxnSelector,
   isTextEntryTarget,
+  isNumpadKeyEvent,
+  normalizeProductShortKey,
   PURCHASE_HEADER_FOCUS_KEYS,
   TxnPaymentMode
 } from '../../../core/utils/txn-keyboard';
@@ -126,6 +128,8 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   taxManuallyEdited = false;
   enableProductShortKeys = false;
   productSearchMode: ProductSearchMode = 'Both';
+  /** All products with short keys — digits 0–9 must resolve even if not in the picker browse list. */
+  private shortKeyCatalogMap: Record<string, number> = {};
   productsLoading = false;
   resolvingProductSearch = false;
 
@@ -141,6 +145,9 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   readonly paymentModes: readonly PaymentMode[] = ['credit', 'cash', 'partial'];
   private readonly destroy$ = new Subject<void>();
+  private readonly hydrateCancel$ = new Subject<void>();
+  private suppressDraftPersist = false;
+  pausedPurchasesList: TxnHoldDraft<PurchaseHoldFormValue>[] = [];
   private readonly productQuery$ = new Subject<string>();
   private readonly maxDocumentBytes = 5 * 1024 * 1024;
   private readonly allowedDocumentTypes = new Set([
@@ -186,10 +193,26 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.loadAppSettings();
     this.loadCompanyProfile();
     this.bindProductTypeahead();
+    this.refreshPausedPurchases();
+    this.txnHold.draftsChanged$.pipe(takeUntil(this.destroy$)).subscribe(() => this.refreshPausedPurchases());
     this.route.queryParams.subscribe(() => this.resolveViewFromRoute());
   }
 
+  private refreshPausedPurchases(): void {
+    this.pausedPurchasesList = [...this.txnHold.getPausedDrafts<PurchaseHoldFormValue>('purchase')];
+    this.cdr.detectChanges();
+  }
+
+  private dismissTxnOverlays(): void {
+    this.productPickerOpen = false;
+    this.productBrowseOpen = false;
+    this.highlightedProductIndex = -1;
+    this.showSaveConfirm = false;
+  }
+
   ngOnDestroy(): void {
+    this.hydrateCancel$.next();
+    this.hydrateCancel$.complete();
     this.persistActiveDraft();
     this.clearViewDocument();
     this.closePdfReceiptPreview();
@@ -234,18 +257,21 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     if (this.trySetPaymentModeFromKey(event)) return;
   }
 
-  /** Payment 1/2/3 only in the payment panel (or Alt+1/2/3) — avoids accidental mode changes. */
+  /** Payment 1/2/3 only via Alt when short keys are on (otherwise 1–9 are product keys). */
   private trySetPaymentModeFromKey(event: KeyboardEvent): boolean {
     const modeIdx = Number(event.key);
     if (!(modeIdx >= 1 && modeIdx <= 3) || !this.paymentModes[modeIdx - 1]) return false;
 
     const target = event.target as HTMLElement | null;
     const altMode = event.altKey && !event.shiftKey;
+    if (this.enableProductShortKeys && !altMode) return false;
+
     const inPaymentRadios =
       !!target?.closest?.('.payment-options') && !isTextEntryTarget(target);
 
     if (!inPaymentRadios && !altMode) return false;
     if (altMode && isTextEntryTarget(target)) return false;
+    if (!altMode && isNumpadKeyEvent(event)) return false;
 
     event.preventDefault();
     event.stopPropagation();
@@ -271,11 +297,17 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   private persistActiveDraft(): void {
-    if (!this.showForm || this.saving || this.editingPurchaseId) return;
-    if (!this.hasDraftContent()) {
+    if (this.suppressDraftPersist || !this.showForm || this.saving || this.editingPurchaseId) return;
+    const payload = this.buildDraftPayload();
+    if (!payload) {
       this.txnHold.clearActiveDraft('purchase');
       return;
     }
+    this.txnHold.saveActiveDraft(payload);
+  }
+
+  private buildDraftPayload(): Omit<TxnHoldDraft<PurchaseHoldFormValue>, 'id' | 'heldAt'> | null {
+    if (!this.hasDraftContent() && this.filledLineIndices.length === 0) return null;
 
     const v = this.form.getRawValue() as PurchaseHoldFormValue;
     const lines = (v.lines ?? [])
@@ -293,21 +325,89 @@ export class PurchasesComponent implements OnInit, OnDestroy {
           serialNo: p?.serialNo ?? l.serialNo
         };
       });
+    if (!lines.length && !this.hasDraftContent()) return null;
+
     const supplierName = this.pendingSupplierName?.trim()
       || this.suppliers.find(s => s.id === Number(v.supplierId))?.name
       || 'No supplier';
 
-    this.txnHold.saveActiveDraft({
+    return {
       kind: 'purchase',
       partyName: supplierName,
+      pendingPartyName: this.pendingSupplierName?.trim() || undefined,
       lineCount: lines.length,
       grandTotal: this.grandTotal,
       paymentMode: this.paymentMode,
       partialPayAmount: this.partialPayAmount,
       taxManuallyEdited: this.taxManuallyEdited,
       showAdvanced: this.showAdvanced,
-      formValue: { ...v, lines }
-    });
+      formValue: JSON.parse(JSON.stringify({ ...v, lines })) as PurchaseHoldFormValue
+    };
+  }
+
+  pauseAndNew(): void {
+    if (this.saving || this.showSaveConfirm || this.editingPurchaseId) return;
+    if (this.filledLineIndices.length === 0 && !this.hasDraftContent()) {
+      this.resetCreateForm();
+      return;
+    }
+    const payload = this.buildDraftPayload();
+    if (payload) {
+      this.txnHold.pushPausedDraft(payload);
+    }
+    this.txnHold.clearActiveDraft('purchase');
+    this.resetCreateForm('Bill paused. New purchase started.');
+    this.refreshPausedPurchases();
+  }
+
+  resumePausedPurchase(draftId: string, event?: Event): void {
+    event?.preventDefault();
+    event?.stopPropagation();
+    if (this.saving || this.showSaveConfirm || this.editingPurchaseId || !draftId) return;
+
+    this.dismissTxnOverlays();
+    this.hydrateCancel$.next();
+
+    const stash =
+      this.filledLineIndices.length > 0 || this.hasDraftContent() ? this.buildDraftPayload() : null;
+
+    const resumed = this.txnHold.swapToPausedDraft<PurchaseHoldFormValue>('purchase', draftId, stash);
+    if (!resumed) {
+      this.errorMessage = 'Could not resume that paused bill.';
+      this.refreshPausedPurchases();
+      return;
+    }
+
+    this.applyDraft(resumed);
+    this.message = stash
+      ? `Switched to ${resumed.partyName} (previous bill re-paused)`
+      : `Resumed: ${resumed.partyName}`;
+    this.refreshPausedPurchases();
+    this.cdr.detectChanges();
+  }
+
+  async deletePausedPurchase(draftId: string, event?: Event): Promise<void> {
+    event?.preventDefault();
+    event?.stopPropagation();
+    if (!draftId) return;
+
+    this.dismissTxnOverlays();
+
+    if (
+      !(await this.dialogs.confirm('Delete this paused bill?', {
+        title: 'Delete paused bill',
+        severity: 'warning',
+        confirmLabel: 'Delete'
+      }))
+    ) {
+      return;
+    }
+    this.txnHold.deletePausedDraft<PurchaseHoldFormValue>('purchase', draftId);
+    this.refreshPausedPurchases();
+  }
+
+  trackPausedBill(_index: number, draft: TxnHoldDraft<PurchaseHoldFormValue>): string {
+    return draft.id;
   }
 
   private syncAutoTax(): void {
@@ -345,10 +445,37 @@ export class PurchasesComponent implements OnInit, OnDestroy {
         const settings = res.data ?? [];
         const shortKeys = settings.find(s => s.settingKey === 'EnableProductShortKeys');
         this.enableProductShortKeys = shortKeys?.settingValue === 'true';
+        this.loadShortKeyCatalog();
         const searchMode = settings.find(s => s.settingKey === 'ProductSearchMode');
         this.productSearchMode = parseProductSearchMode(searchMode?.settingValue);
       }
     });
+  }
+
+  /** Load every product short key (not just the picker browse page). */
+  private loadShortKeyCatalog(): void {
+    if (!this.enableProductShortKeys) {
+      this.shortKeyCatalogMap = {};
+      return;
+    }
+
+    this.api
+      .get<PaginatedList<Record<string, unknown>>>('/products', {
+        pageSize: ListPagination.masterLookupPageSize,
+        pageNumber: 1
+      })
+      .subscribe({
+        next: res => {
+          const items = (res.data?.items ?? [])
+            .map(item => this.mapProduct(item))
+            .filter((p): p is ProductOption => p !== null);
+          for (const p of items) {
+            if (p.shortKey) this.rememberProduct(p);
+          }
+          this.shortKeyCatalogMap = buildProductShortKeyMap(items);
+          this.cdr.detectChanges();
+        }
+      });
   }
 
   private resolveViewFromRoute(): void {
@@ -545,6 +672,9 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   get productShortKeyMap(): Record<string, number> {
+    if (this.enableProductShortKeys && Object.keys(this.shortKeyCatalogMap).length > 0) {
+      return this.shortKeyCatalogMap;
+    }
     return buildProductShortKeyMap(this.products);
   }
 
@@ -866,8 +996,18 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   onLineFieldKeydown(event: KeyboardEvent, index: number): void {
     const field = (event.target as HTMLElement).getAttribute('data-line-field') || 'quantity';
 
-    // Letters/symbols clear number inputs and make the line vanish — block them.
     if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const qtyShortcut =
+        field === 'quantity' && (event.key === '+' || event.key === '=' || event.key === '-');
+
+      // Short-key mode: numpad edits qty/price; main-keyboard alphanumerics are product keys.
+      if (this.enableProductShortKeys && !isNumpadKeyEvent(event)) {
+        if (!qtyShortcut && (normalizeProductShortKey(event.key) || event.key === '.')) {
+          event.preventDefault();
+          return;
+        }
+      }
+
       const allowed =
         /[0-9.]/.test(event.key) ||
         (field === 'quantity' && (event.key === '+' || event.key === '=' || event.key === '-'));
@@ -998,9 +1138,21 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   onProductShortKey(productId: number): void {
     const product = this.productCache.get(productId) ?? this.products.find(p => p.productId === productId);
-    if (!product) return;
-    this.dismissProductPicker();
-    this.addProductFromPicker(product);
+    if (product) {
+      this.dismissProductPicker();
+      this.addProductFromPicker(product);
+      return;
+    }
+
+    this.api.get<Record<string, unknown>>(`/products/${productId}`).subscribe({
+      next: res => {
+        const mapped = this.mapProduct(res.data ?? {});
+        if (!mapped) return;
+        this.rememberProduct(mapped);
+        this.dismissProductPicker();
+        this.addProductFromPicker(mapped);
+      }
+    });
   }
 
   productLabel(productId: number | null): string {
@@ -1316,15 +1468,23 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   startNew(): void {
     if (this.saving || this.showSaveConfirm) return;
-    this.txnHold.clearActiveDraft('purchase');
     if (this.viewId) {
       this.router.navigate(['/transactions/purchases']);
       return;
     }
+    if (!this.editingPurchaseId && (this.filledLineIndices.length > 0 || this.hasDraftContent())) {
+      this.pauseAndNew();
+      return;
+    }
+    this.txnHold.clearActiveDraft('purchase');
     this.resetCreateForm();
   }
 
   private applyDraft(draft: TxnHoldDraft<PurchaseHoldFormValue>): void {
+    this.suppressDraftPersist = true;
+    this.hydrateCancel$.next();
+
+    const draftCopy = JSON.parse(JSON.stringify(draft)) as TxnHoldDraft<PurchaseHoldFormValue>;
     this.viewId = null;
     this.viewDetail = null;
     this.editingPurchaseId = null;
@@ -1334,10 +1494,10 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.showForm = true;
     this.showSaveConfirm = false;
     this.activeLineIndex = null;
-    this.showAdvanced = draft.showAdvanced;
-    this.paymentMode = draft.paymentMode;
-    this.partialPayAmount = draft.partialPayAmount;
-    this.taxManuallyEdited = draft.taxManuallyEdited;
+    this.showAdvanced = draftCopy.showAdvanced;
+    this.paymentMode = draftCopy.paymentMode;
+    this.partialPayAmount = draftCopy.partialPayAmount;
+    this.taxManuallyEdited = draftCopy.taxManuallyEdited;
     this.productSearch = '';
     this.productPickerOpen = false;
     this.highlightedProductIndex = -1;
@@ -1345,36 +1505,46 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.message = '';
     this.errorMessage = '';
 
-    const fv = draft.formValue;
-    this.form.reset({
-      supplierId: fv.supplierId ?? null,
-      invoiceDate: fv.invoiceDate || todayIsoDate(),
-      locationId: fv.locationId ?? (this.locations.length === 1 ? this.locations[0].id : null),
-      discountAmount: Number(fv.discountAmount || 0),
-      taxAmount: Number(fv.taxAmount || 0),
-      additionalCharges: Number(fv.additionalCharges || 0),
-      remarks: fv.remarks || ''
-    });
+    const fv = draftCopy.formValue;
+    const restorableLines = (fv.lines ?? []).filter(
+      l => !!l.productId && Number(l.productId) > 0 && Number(l.quantity) > 0
+    );
+    const hasSupplier = fv.supplierId != null && Number(fv.supplierId) > 0;
+    this.pendingSupplierName = !hasSupplier && draftCopy.pendingPartyName?.trim()
+      ? draftCopy.pendingPartyName.trim()
+      : null;
+
     this.lines.clear();
-    for (const line of fv.lines ?? []) {
-      const productId = line.productId != null ? Number(line.productId) : null;
-      if (productId && productId > 0) {
-        const existing = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
-        this.productCache.set(productId, {
-          productId,
-          productName: line.productName || existing?.productName || '',
-          sku: line.sku || existing?.sku || '',
-          purchaseCost: Number(line.unitCost) || existing?.purchaseCost || 0,
-          currentStock: line.currentStock ?? existing?.currentStock ?? 0,
-          shortKey: line.shortKey ?? existing?.shortKey,
-          serialNo: line.serialNo ?? existing?.serialNo
-        });
-      }
+    this.form.patchValue(
+      {
+        supplierId: fv.supplierId ?? null,
+        invoiceDate: fv.invoiceDate || todayIsoDate(),
+        locationId: fv.locationId ?? (this.locations.length === 1 ? this.locations[0].id : null),
+        discountAmount: Number(fv.discountAmount || 0),
+        taxAmount: Number(fv.taxAmount || 0),
+        additionalCharges: Number(fv.additionalCharges || 0),
+        remarks: fv.remarks || ''
+      },
+      { emitEvent: false }
+    );
+
+    for (const line of restorableLines) {
+      const productId = Number(line.productId);
+      const existing = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
+      this.productCache.set(productId, {
+        productId,
+        productName: line.productName || existing?.productName || '',
+        sku: line.sku || existing?.sku || '',
+        purchaseCost: Number(line.unitCost ?? existing?.purchaseCost ?? 0),
+        currentStock: line.currentStock ?? existing?.currentStock ?? 0,
+        shortKey: line.shortKey ?? existing?.shortKey,
+        serialNo: line.serialNo ?? existing?.serialNo
+      });
       this.lines.push(
         this.fb.group({
           productId: [productId],
-          quantity: [Number(line.quantity) || 1, [Validators.min(0.0001)]],
-          unitCost: [Number(line.unitCost) || 0, [Validators.min(0)]]
+          quantity: [Number(line.quantity), [Validators.min(0.0001)]],
+          unitCost: [Number(line.unitCost ?? 0), [Validators.min(0)]]
         })
       );
     }
@@ -1382,6 +1552,11 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.syncPaymentsFromMode();
     if (!this.taxManuallyEdited) this.syncAutoTax();
     this.hydrateDraftLineProducts();
+
+    this.suppressDraftPersist = false;
+    const payload = this.buildDraftPayload();
+    if (payload) this.txnHold.saveActiveDraft(payload);
+    this.cdr.detectChanges();
     setTimeout(() => this.focusSupplierField(), 0);
   }
 
@@ -1404,7 +1579,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
         )
       )
     )
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntil(this.hydrateCancel$), takeUntil(this.destroy$))
       .subscribe({
         next: products => {
           for (const p of products) {
