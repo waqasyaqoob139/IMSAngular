@@ -11,6 +11,7 @@ import {
   TxnHoldService
 } from '../../../core/services/txn-hold.service';
 import { LookupsService } from '../../../core/services/lookups.service';
+import { ClientProfileService } from '../../../core/services/client-profile.service';
 import { PdfDocumentService, PdfCompanyInfo } from '../../../core/services/pdf-document.service';
 import { PdfShareService } from '../../../core/services/pdf-share.service';
 import { getApiErrorMessage, PaginatedList } from '../../../core/models/api.models';
@@ -32,7 +33,8 @@ import {
 import { mapNamedOptions, SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { TxnBrowseProduct } from '../shared/txn-product-browse.component';
 import { TxnSaveConfirmMode } from '../shared/txn-save-confirm.component';
-import { formatAppDateTime, todayIsoDate } from '../../../core/utils/date-format';
+import { TxnDaySummaryStat } from '../shared/txn-day-summary.component';
+import { formatAppDate, formatAppDateTime, todayIsoDate } from '../../../core/utils/date-format';
 import { ListPagination } from '../../../core/utils/list-pagination';
 import { resolveTxnPaymentStatus, txnPaymentStatusLabel } from '../../../core/utils/txn-payment-status';
 import {
@@ -92,6 +94,11 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   showForm = false;
   showAdvanced = false;
   showSaveConfirm = false;
+  showDaySummary = false;
+  daySummaryLoading = false;
+  daySummaryError = '';
+  daySummaryTitle = 'Day summary';
+  daySummaryStats: TxnDaySummaryStat[] = [];
   activeLineIndex: number | null = null;
   viewId: number | null = null;
   viewDetail: Record<string, unknown> | null = null;
@@ -116,8 +123,10 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   pdfReceiptShareText = '';
   private pdfReceiptAutoPrint = false;
 
-  paymentMode: PaymentMode = 'credit';
+  paymentMode: PaymentMode = 'cash';
   partialPayAmount = 0;
+  private lastSyncedGrandTotal = 0;
+  private suppressReceivedSync = false;
   productSearch = '';
   productPickerOpen = false;
   highlightedProductIndex = -1;
@@ -165,6 +174,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     private router: Router,
     private txnHold: TxnHoldService,
     private lookupsService: LookupsService,
+    private clientProfile: ClientProfileService,
     private dialogs: UiDialogService,
     private pdfDocument: PdfDocumentService,
     private pdfShare: PdfShareService,
@@ -192,10 +202,12 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.loadLookups();
     this.loadAppSettings();
     this.loadCompanyProfile();
+    this.clientProfile.load();
     this.bindProductTypeahead();
     this.refreshPausedPurchases();
     this.txnHold.draftsChanged$.pipe(takeUntil(this.destroy$)).subscribe(() => this.refreshPausedPurchases());
     this.route.queryParams.subscribe(() => this.resolveViewFromRoute());
+    document.addEventListener('keydown', this.onQtyCostArrowCapture, true);
   }
 
   private refreshPausedPurchases(): void {
@@ -206,11 +218,13 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   private dismissTxnOverlays(): void {
     this.productPickerOpen = false;
     this.productBrowseOpen = false;
+    this.showDaySummary = false;
     this.highlightedProductIndex = -1;
     this.showSaveConfirm = false;
   }
 
   ngOnDestroy(): void {
+    document.removeEventListener('keydown', this.onQtyCostArrowCapture, true);
     this.hydrateCancel$.next();
     this.hydrateCancel$.complete();
     this.persistActiveDraft();
@@ -238,6 +252,15 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   @HostListener('document:keydown', ['$event'])
   onDocumentKeydown(event: KeyboardEvent): void {
+    if (event.key === 'F2' || event.key === 'F9') {
+      if (this.saving || this.showSaveConfirm) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'F2') this.openItemSearchFromHotkey();
+      else this.toggleDaySummary();
+      return;
+    }
+
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       if (event.code === 'KeyP' || event.key.toLowerCase() === 'p') {
         if (this.saving) return;
@@ -662,9 +685,9 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   get paidTotal(): number {
-    if (this.paymentMode === 'credit') return 0;
-    if (this.paymentMode === 'cash') return this.grandTotal;
-    return Math.min(Number(this.partialPayAmount) || 0, this.grandTotal);
+    const received = Number(this.partialPayAmount) || 0;
+    if (received <= 0.009) return 0;
+    return Math.min(received, this.grandTotal);
   }
 
   get balanceTotal(): number {
@@ -947,13 +970,16 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   addProductFromPicker(product: ProductOption): void {
     this.rememberProduct(product);
+    this.commitActiveLineField();
     const existingIdx = this.lines.controls.findIndex(
       (c, i) => !this.isTrailingEmptyRow(i) && Number(c.get('productId')?.value) === product.productId
     );
 
     if (existingIdx >= 0) {
       const line = this.lines.at(existingIdx);
-      line.patchValue({ quantity: Number(line.get('quantity')?.value || 0) + 1 });
+      const nextQty = Number(line.get('quantity')?.value || 0) + 1;
+      line.get('quantity')?.setValue(nextQty);
+      this.writeLineFieldInput(existingIdx, 'quantity', nextQty);
       this.dismissProductPicker();
       this.focusLineAfterAdd(existingIdx);
       return;
@@ -982,6 +1008,16 @@ export class PurchasesComponent implements OnInit, OnDestroy {
       focusLineField(index, this.linePriceField);
       return;
     }
+
+    const filled = this.filledLineIndices;
+    const pos = filled.indexOf(index);
+    if (pos >= 0 && pos < filled.length - 1) {
+      const next = filled[pos + 1];
+      this.activeLineIndex = next;
+      focusLineField(next, 'quantity');
+      return;
+    }
+
     this.activeLineIndex = null;
     this.focusProductSearch();
   }
@@ -994,15 +1030,39 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   onLineFieldKeydown(event: KeyboardEvent, index: number): void {
-    const field = (event.target as HTMLElement).getAttribute('data-line-field') || 'quantity';
+    const field = ((event.target as HTMLElement).getAttribute('data-line-field') || 'quantity') as
+      | 'quantity'
+      | 'unitCost';
+
+    if (
+      event.key === 'ArrowUp' ||
+      event.key === 'ArrowDown' ||
+      event.key === 'ArrowLeft' ||
+      event.key === 'ArrowRight'
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.moveLineGrid(index, field, event.key);
+      return;
+    }
 
     if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (/^[a-zA-Z]$/.test(event.key) && !isNumpadKeyEvent(event)) {
+        const sk = normalizeProductShortKey(event.key);
+        if (!sk || !this.productShortKeyMap[sk]) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.beginProductSearchFromKey(event.key);
+          return;
+        }
+      }
+
       const qtyShortcut =
         field === 'quantity' && (event.key === '+' || event.key === '=' || event.key === '-');
 
-      // Short-key mode: numpad edits qty/price; main-keyboard alphanumerics are product keys.
       if (this.enableProductShortKeys && !isNumpadKeyEvent(event)) {
-        if (!qtyShortcut && (normalizeProductShortKey(event.key) || event.key === '.')) {
+        const sk = normalizeProductShortKey(event.key);
+        if (!qtyShortcut && sk && this.productShortKeyMap[sk]) {
           event.preventDefault();
           return;
         }
@@ -1038,22 +1098,75 @@ export class PurchasesComponent implements OnInit, OnDestroy {
       this.removeLineViaKeyboard(index, field);
       return;
     }
+  }
 
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+  private readonly onQtyCostArrowCapture = (event: KeyboardEvent): void => {
+    if (!this.showForm || this.saving || this.showSaveConfirm) return;
+    const key = event.key;
+    if (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+    const target = event.target as HTMLElement | null;
+    const field = target?.getAttribute?.('data-line-field');
+    if (field !== 'quantity' && field !== 'unitCost') return;
+    const index = Number(target?.getAttribute('data-line-index'));
+    if (!Number.isFinite(index)) return;
     event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    this.moveLineGrid(index, field, key);
+  };
 
+  private moveLineGrid(index: number, field: 'quantity' | 'unitCost', key: string): void {
     const filled = this.filledLineIndices;
-    const pos = filled.indexOf(index);
+    const pos = filled.indexOf(Number(index));
     if (pos < 0) return;
 
-    if (event.key === 'ArrowUp' && pos > 0) {
-      this.activeLineIndex = filled[pos - 1];
-      focusLineField(filled[pos - 1], field);
+    if (key === 'ArrowLeft') {
+      if (field === 'unitCost') {
+        this.activeLineIndex = index;
+        focusLineField(index, 'quantity');
+        return;
+      }
+      if (pos > 0) {
+        const prev = filled[pos - 1];
+        this.activeLineIndex = prev;
+        focusLineField(prev, 'unitCost');
+      }
       return;
     }
-    if (event.key === 'ArrowDown' && pos < filled.length - 1) {
-      this.activeLineIndex = filled[pos + 1];
-      focusLineField(filled[pos + 1], field);
+
+    if (key === 'ArrowRight') {
+      if (field === 'quantity') {
+        this.activeLineIndex = index;
+        focusLineField(index, 'unitCost');
+        return;
+      }
+      if (pos < filled.length - 1) {
+        const next = filled[pos + 1];
+        this.activeLineIndex = next;
+        focusLineField(next, 'quantity');
+        return;
+      }
+      this.focusProductSearch();
+      return;
+    }
+
+    if (key === 'ArrowUp') {
+      if (pos > 0) {
+        const prev = filled[pos - 1];
+        this.activeLineIndex = prev;
+        focusLineField(prev, field);
+      }
+      return;
+    }
+
+    if (key === 'ArrowDown') {
+      if (pos < filled.length - 1) {
+        const next = filled[pos + 1];
+        this.activeLineIndex = next;
+        focusLineField(next, field);
+        return;
+      }
+      this.focusProductSearch();
     }
   }
 
@@ -1074,6 +1187,40 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     const idx = this.trailingLineIndex;
     if (idx >= 0) this.activeLineIndex = idx;
     focusTxnElement(this.lineProductSearchInputRef?.nativeElement);
+  }
+
+  private beginProductSearchFromKey(key: string): void {
+    this.commitActiveLineField();
+    this.productSearch = key.toUpperCase();
+    this.productPickerOpen = true;
+    this.cdr.detectChanges();
+    const el = this.lineProductSearchInputRef?.nativeElement;
+    if (el) {
+      el.value = this.productSearch;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    } else {
+      this.focusProductSearch();
+    }
+    this.onProductSearchInput();
+  }
+
+  private commitActiveLineField(): void {
+    const el = document.activeElement as HTMLInputElement | null;
+    if (!el || el.tagName !== 'INPUT') return;
+    const field = el.getAttribute('data-line-field');
+    const index = Number(el.getAttribute('data-line-index'));
+    if ((field !== 'quantity' && field !== 'unitCost') || !Number.isFinite(index)) return;
+    const num = Number(el.value);
+    if (!Number.isFinite(num)) return;
+    this.lines.at(index).get(field)?.setValue(num, { emitEvent: true });
+  }
+
+  private writeLineFieldInput(index: number, field: 'quantity' | 'unitCost', value: number): void {
+    const el = document.querySelector<HTMLInputElement>(
+      `[data-line-index="${index}"][data-line-field="${field}"]`
+    );
+    if (el) el.value = String(value);
   }
 
   focusSummaryPayment(): void {
@@ -1118,12 +1265,70 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   openProductBrowse(): void {
     this.dismissProductPicker();
+    this.showDaySummary = false;
     this.productBrowseOpen = true;
     this.productQuery$.next('');
   }
 
   closeProductBrowse(): void {
     this.productBrowseOpen = false;
+  }
+
+  private openItemSearchFromHotkey(): void {
+    if (!this.showForm) return;
+    this.openProductBrowse();
+  }
+
+  closeDaySummary(): void {
+    this.showDaySummary = false;
+  }
+
+  private selectedTxnDate(): string {
+    const raw = this.showForm ? this.form.get('invoiceDate')?.value : null;
+    const s = String(raw || todayIsoDate());
+    return s.length >= 10 ? s.slice(0, 10) : todayIsoDate();
+  }
+
+  private toggleDaySummary(): void {
+    if (this.showDaySummary) {
+      this.showDaySummary = false;
+      return;
+    }
+    this.productBrowseOpen = false;
+    this.productPickerOpen = false;
+    const date = this.selectedTxnDate();
+    this.daySummaryTitle = `Purchases · ${formatAppDate(date)}`;
+    this.daySummaryError = '';
+    this.daySummaryStats = [];
+    this.daySummaryLoading = true;
+    this.showDaySummary = true;
+    this.api
+      .get<{
+        summary: {
+          grossPurchases: number;
+          returnsInPeriod: number;
+          netPurchases: number;
+          discountTotal: number;
+        };
+        rows: unknown[];
+      }>('/reports/purchases', { fromDate: date, toDate: date, hideFullyReturned: false })
+      .pipe(finalize(() => (this.daySummaryLoading = false)))
+      .subscribe({
+        next: res => {
+          const s = res.data?.summary;
+          const bills = res.data?.rows?.length ?? 0;
+          this.daySummaryStats = [
+            { label: 'Bills', value: bills, integer: true },
+            { label: 'Purchases', value: Number(s?.grossPurchases || 0) },
+            { label: 'Discount', value: Number(s?.discountTotal || 0), tone: 'danger' },
+            { label: 'Returns', value: Number(s?.returnsInPeriod || 0), tone: 'danger' },
+            { label: 'Net purchases', value: Number(s?.netPurchases || 0), tone: 'success' }
+          ];
+        },
+        error: err => {
+          this.daySummaryError = getApiErrorMessage(err, 'Could not load the day summary.');
+        }
+      });
   }
 
   onBrowseProductSearch(query: string): void {
@@ -1210,16 +1415,48 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   setPaymentMode(mode: PaymentMode): void {
     this.paymentMode = mode;
-    if (mode === 'partial' && this.partialPayAmount <= 0 && this.grandTotal > 0) {
+    if (mode === 'credit') {
+      this.partialPayAmount = 0;
+      this.lastSyncedGrandTotal = -1;
+    } else if (mode === 'cash' && this.grandTotal > 0) {
+      this.partialPayAmount = this.grandTotal;
+      this.lastSyncedGrandTotal = this.grandTotal;
+    } else if (mode === 'partial' && this.grandTotal > 0 && (this.partialPayAmount <= 0 || this.receivedMatchesLastSynced())) {
       this.partialPayAmount = Math.round(this.grandTotal * 0.5 * 100) / 100;
+      this.lastSyncedGrandTotal = -1;
     }
     this.syncPaymentsFromMode();
   }
 
-  private syncPaymentsFromMode(): void {
-    if (this.paymentMode === 'cash' && this.grandTotal > 0) {
+  onReceivedChanged(): void {
+    this.syncPaymentModeFromReceived();
+  }
+
+  private syncPaymentModeFromReceived(): void {
+    const received = Number(this.partialPayAmount) || 0;
+    if (received <= 0.009) this.paymentMode = 'credit';
+    else if (received + 0.009 < this.grandTotal) this.paymentMode = 'partial';
+    else this.paymentMode = 'cash';
+  }
+
+  private receivedMatchesLastSynced(): boolean {
+    return Math.abs((Number(this.partialPayAmount) || 0) - this.lastSyncedGrandTotal) < 0.009;
+  }
+
+  private syncPaymentsFromMode(preserveReceived = false): void {
+    if (this.suppressReceivedSync) {
+      this.syncPaymentModeFromReceived();
+      return;
+    }
+    if (this.paymentMode === 'credit') {
+      this.lastSyncedGrandTotal = this.grandTotal;
+      return;
+    }
+    if (!preserveReceived && this.receivedMatchesLastSynced()) {
       this.partialPayAmount = this.grandTotal;
     }
+    this.lastSyncedGrandTotal = this.grandTotal;
+    this.syncPaymentModeFromReceived();
   }
 
   lineTotal(line: { quantity?: number; unitCost?: number }): number {
@@ -1441,8 +1678,9 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.showAdvanced = false;
     this.showSaveConfirm = false;
     this.activeLineIndex = null;
-    this.paymentMode = 'credit';
+    this.paymentMode = 'cash';
     this.partialPayAmount = 0;
+    this.lastSyncedGrandTotal = 0;
     this.productSearch = '';
     this.productPickerOpen = false;
     this.highlightedProductIndex = -1;
@@ -1462,6 +1700,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     });
     this.lines.clear();
     this.lines.push(this.createLine());
+    this.syncPaymentsFromMode();
     this.syncAutoTax();
     setTimeout(() => this.focusSupplierField(), 0);
   }
@@ -1482,6 +1721,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   private applyDraft(draft: TxnHoldDraft<PurchaseHoldFormValue>): void {
     this.suppressDraftPersist = true;
+    this.suppressReceivedSync = true;
     this.hydrateCancel$.next();
 
     const draftCopy = JSON.parse(JSON.stringify(draft)) as TxnHoldDraft<PurchaseHoldFormValue>;
@@ -1549,7 +1789,8 @@ export class PurchasesComponent implements OnInit, OnDestroy {
       );
     }
     this.ensureTrailingEmptyLine();
-    this.syncPaymentsFromMode();
+    this.suppressReceivedSync = false;
+    this.syncPaymentsFromMode(true);
     if (!this.taxManuallyEdited) this.syncAutoTax();
     this.hydrateDraftLineProducts();
 
@@ -1660,6 +1901,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   private applyPurchaseToForm(purchase: Record<string, unknown>): void {
+    this.suppressReceivedSync = true;
     this.editingPurchaseId = Number(purchase['purchaseId'] ?? this.editingPurchaseId);
     this.editingPurchaseNumber = String(purchase['purchaseNumber'] ?? '');
     const inv = purchase['supplierInvoiceNo'];
@@ -1726,7 +1968,8 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     else this.paymentMode = 'cash';
     this.partialPayAmount = paid;
 
-    this.syncPaymentsFromMode();
+    this.suppressReceivedSync = false;
+    this.syncPaymentsFromMode(true);
     setTimeout(() => this.focusSupplierField(), 0);
   }
 
@@ -1819,6 +2062,10 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     event?.preventDefault();
     if (this.saving || this.showSaveConfirm) return;
     if (!this.validateForSave()) return;
+    if (this.clientProfile.showSaveConfirm() === false) {
+      this.performSave('none');
+      return;
+    }
     this.showSaveConfirm = true;
   }
 

@@ -6,39 +6,20 @@
     <h4>Settings</h4>
   </div>
 
+  <div class="settings-tabs" *ngIf="!loading">
+    <button type="button" class="settings-tab" [class.active]="activeTab === 'company'" (click)="setTab('company')">Company</button>
+    <button type="button" class="settings-tab" [class.active]="activeTab === 'sale'" (click)="setTab('sale')">Sale page</button>
+    <button type="button" class="settings-tab" [class.active]="activeTab === 'receipt'" (click)="setTab('receipt')">Receipt</button>
+    <button type="button" class="settings-tab" [class.active]="activeTab === 'preferences'" (click)="setTab('preferences')">Preferences</button>
+    <button type="button" class="settings-tab" [class.active]="activeTab === 'backup'" (click)="setTab('backup')">Backup</button>
+    <button type="button" class="settings-tab" [class.active]="activeTab === 'password'" (click)="setTab('password')">Password</button>
+  </div>
+
   <div *ngIf="loading" class="loading-row">Loading settings...</div>
 
   <div class="settings-stack" *ngIf="!loading">
-    <!-- Password -->
-    <div class="settings-card">
-      <div class="settings-card__head">My password</div>
-      <div class="settings-card__body">
-        <form [formGroup]="passwordForm" (ngSubmit)="changePassword()">
-          <div class="row g-2 align-items-end">
-            <div class="col-md-4">
-              <label class="form-label">Current *</label>
-              <input type="password" class="form-control form-control-sm" formControlName="currentPassword" autocomplete="current-password" />
-            </div>
-            <div class="col-md-3">
-              <label class="form-label">New *</label>
-              <input type="password" class="form-control form-control-sm" formControlName="newPassword" autocomplete="new-password" />
-            </div>
-            <div class="col-md-3">
-              <label class="form-label">Confirm *</label>
-              <input type="password" class="form-control form-control-sm" formControlName="confirmPassword" autocomplete="new-password" />
-            </div>
-            <div class="col-md-2">
-              <button class="btn btn-success btn-sm w-100" type="submit" [disabled]="changingPassword">
-                {{ changingPassword ? '...' : 'Update' }}
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-    </div>
-
     <!-- Company -->
-    <div class="settings-card">
+    <div class="settings-card" *ngIf="activeTab === 'company'">
       <div class="settings-card__head">Company profile</div>
       <div class="settings-card__body">
         <form [formGroup]="companyForm" (ngSubmit)="saveCompany()" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveCompany()">
@@ -94,108 +75,229 @@
       </div>
     </div>
 
-    <div class="settings-row" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveAppSettings()">
-      <!-- Receipt -->
-      <div class="settings-card settings-card--half">
-        <div class="settings-card__head">Receipt printer</div>
-        <div class="settings-card__body">
-          <p class="text-muted small mb-2">
-            Run the API on this Windows PC. Choose the exact printer name below — receipts print directly with no browser dialog.
-          </p>
-          <div class="row g-2">
-            <div class="col-md-6" *ngFor="let s of printSettings">
-              <label class="form-label">{{ settingLabel(s.settingKey) }}</label>
-              <ng-container *ngIf="isPrinterNameSetting(s.settingKey); else printField">
-                <select class="form-select form-select-sm" [(ngModel)]="s.settingValue">
-                  <option value="">— Select printer —</option>
-                  <option *ngFor="let p of installedPrinters" [value]="p">{{ p }}</option>
-                  <option
-                    *ngIf="s.settingValue && !isPrinterInstalled(s.settingValue)"
-                    [value]="s.settingValue">
-                    {{ s.settingValue }} (not found — pick another)
-                  </option>
-                </select>
-                <div class="form-text text-danger" *ngIf="s.settingValue && !isPrinterInstalled(s.settingValue)">
-                  This printer name is missing on the API PC (deleted/renamed). Refresh and pick from the list.
-                </div>
-                <div class="form-text text-warning" *ngIf="!installedPrinters.length && !loadingPrinters">
-                  No printers visible to the API. Install the driver on the server PC, or run the API as the logged-in Windows user (not SYSTEM).
-                </div>
+    <!-- Sale page -->
+    <div class="settings-card" *ngIf="activeTab === 'sale'" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveAppSettings()">
+      <div class="settings-card__head">Sale page</div>
+      <div class="settings-card__body">
+        <p class="text-muted small mb-2">These options apply only to this shop’s database. Turn on <strong>Bottom buttons</strong> to show Search, Previous, Next, Print, Clear, Save and Delete Bill under the sale form, like the old Sale Book. Turn off <strong>Ask before save</strong> to save immediately; then use <strong>Auto-print sale receipt</strong> on the Receipt tab if the receipt should print at once.</p>
+        <div class="row g-2">
+          <div class="col-md-4" *ngFor="let s of saleSettings">
+            <label class="form-label">{{ settingLabel(s.settingKey) }}</label>
+            <ng-container *ngIf="isSaleDocumentLabelSetting(s.settingKey)">
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="saleDocumentLabelOptions" />
+            </ng-container>
+            <ng-container *ngIf="isBooleanSetting(s.settingKey)">
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+            </ng-container>
+          </div>
+        </div>
+        <div class="settings-card__actions">
+          <button class="btn btn-success btn-sm" type="button" (click)="saveAppSettings()" [disabled]="saving">Save sale options</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Receipt -->
+    <div class="settings-card" *ngIf="activeTab === 'receipt'" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveAppSettings()">
+      <div class="settings-card__head">Receipt &amp; printer</div>
+      <div class="settings-card__body">
+        <p class="text-muted small mb-2">Click a sample to choose the receipt this shop will print. Then save.</p>
+
+        <div class="receipt-pick">
+          <button type="button" class="receipt-pick__card"
+            [class.receipt-pick__card--active]="selectedReceiptLayout === 'Classic'"
+            (click)="selectReceiptLayout('Classic')">
+            <span class="receipt-pick__label">Sales receipt</span>
+            <div class="receipt-mini receipt-mini--classic" aria-hidden="true">
+              <div class="receipt-mini__shop">{{ receiptPreviewShop }}</div>
+              <div class="receipt-mini__title">SALES RECEIPT</div>
+              <div class="receipt-mini__muted" *ngIf="receiptPreviewPhone">{{ receiptPreviewPhone }}</div>
+              <div class="receipt-mini__line"></div>
+              <div class="receipt-mini__row"><span>Invoice</span><span>INV-0001</span></div>
+              <div class="receipt-mini__row"><span>Customer</span><span>Walk-in</span></div>
+              <div class="receipt-mini__dash"></div>
+              <div class="receipt-mini__row receipt-mini__row--head"><span>ITEM</span><span>AMOUNT</span></div>
+              <div class="receipt-mini__dash"></div>
+              <div class="receipt-mini__item">Sample item</div>
+              <div class="receipt-mini__row"><span>2 x 150</span><span>300</span></div>
+              <div class="receipt-mini__dash"></div>
+              <div class="receipt-mini__row receipt-mini__row--strong"><span>TOTAL</span><span>300</span></div>
+              <div class="receipt-mini__thanks">{{ receiptPreviewFooter }}</div>
+            </div>
+          </button>
+
+          <button type="button" class="receipt-pick__card"
+            [class.receipt-pick__card--active]="selectedReceiptLayout === 'DistributorBill'"
+            (click)="selectReceiptLayout('DistributorBill')">
+            <span class="receipt-pick__label">Sale bill</span>
+            <div class="receipt-mini receipt-mini--bill" aria-hidden="true">
+              <div class="receipt-mini__shop">{{ receiptPreviewShop }}</div>
+              <div class="receipt-mini__muted" *ngIf="receiptPreviewPhone">{{ receiptPreviewPhone }}</div>
+              <div class="receipt-mini__muted">Print Date : 16-Aug-2026 4:50:22pm</div>
+              <div class="receipt-mini__solid"></div>
+              <div>Bill # : SL-0001</div>
+              <div>Customer : Counter Cash</div>
+              <div class="receipt-mini__cols receipt-mini__cols--head"><span>Item</span><span>Qty</span><span>Rate</span><span>Total</span></div>
+              <div class="receipt-mini__solid"></div>
+              <div class="receipt-mini__cols"><span>Sample item</span><span>2</span><span>150</span><span>300</span></div>
+              <div class="receipt-mini__solid"></div>
+              <div class="receipt-mini__row receipt-mini__row--strong"><span>Gross Amount</span><span>300</span></div>
+              <div class="receipt-mini__row"><span>Discount</span><span></span></div>
+              <div class="receipt-mini__row receipt-mini__row--strong"><span>Net Amount</span><span>300</span></div>
+              <div class="receipt-mini__solid"></div>
+              <div>User: cashier</div>
+            </div>
+          </button>
+        </div>
+
+        <p class="text-muted small mt-2 mb-2">
+          Run the API on this Windows PC. Choose the exact printer name — receipts print directly with no browser dialog.
+        </p>
+        <div class="row g-2">
+          <div class="col-md-6" *ngFor="let s of printSettings">
+            <label class="form-label">{{ settingLabel(s.settingKey) }}</label>
+            <ng-container *ngIf="isPrinterNameSetting(s.settingKey); else printField">
+              <select class="form-select form-select-sm" [(ngModel)]="s.settingValue">
+                <option value="">— Select printer —</option>
+                <option *ngFor="let p of installedPrinters" [value]="p">{{ p }}</option>
+                <option
+                  *ngIf="s.settingValue && !isPrinterInstalled(s.settingValue)"
+                  [value]="s.settingValue">
+                  {{ s.settingValue }} (not found — pick another)
+                </option>
+              </select>
+              <div class="form-text text-danger" *ngIf="s.settingValue && !isPrinterInstalled(s.settingValue)">
+                This printer name is missing on the API PC (deleted/renamed). Refresh and pick from the list.
+              </div>
+              <div class="form-text text-warning" *ngIf="!installedPrinters.length && !loadingPrinters">
+                No printers visible to the API. Install the driver on the server PC, or run the API as the logged-in Windows user (not SYSTEM).
+              </div>
+            </ng-container>
+            <ng-template #printField>
+              <ng-container *ngIf="isPaperWidthSetting(s.settingKey); else printBoolOrText">
+                <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="paperWidthOptions()" />
               </ng-container>
-              <ng-template #printField>
-                <ng-container *ngIf="isPaperWidthSetting(s.settingKey); else printBoolOrText">
-                  <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="paperWidthOptions()" />
+              <ng-template #printBoolOrText>
+                <ng-container *ngIf="isBooleanSetting(s.settingKey); else printText">
+                  <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
                 </ng-container>
-                <ng-template #printBoolOrText>
-                  <ng-container *ngIf="isBooleanSetting(s.settingKey); else printText">
-                    <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
-                  </ng-container>
-                  <ng-template #printText>
-                    <input class="form-control form-control-sm" [(ngModel)]="s.settingValue" />
-                  </ng-template>
+                <ng-template #printText>
+                  <input class="form-control form-control-sm" [(ngModel)]="s.settingValue" />
                 </ng-template>
               </ng-template>
-            </div>
-          </div>
-          <div class="settings-card__actions">
-            <button class="btn btn-outline-secondary btn-sm" type="button" (click)="loadPrinters()" [disabled]="loadingPrinters">Refresh</button>
-            <button class="btn btn-success btn-sm" type="button" (click)="saveAppSettings()" [disabled]="saving">Save Receipt</button>
+            </ng-template>
           </div>
         </div>
+        <div class="settings-card__actions">
+          <button class="btn btn-outline-secondary btn-sm" type="button" (click)="loadPrinters()" [disabled]="loadingPrinters">Refresh printers</button>
+          <button class="btn btn-success btn-sm" type="button" (click)="saveAppSettings()" [disabled]="saving">Save receipt</button>
+        </div>
       </div>
+    </div>
 
-      <!-- System -->
-      <div class="settings-card settings-card--half">
-        <div class="settings-card__head">System preferences</div>
-        <div class="settings-card__body">
-          <div class="row g-2">
-            <div class="col-md-6" *ngFor="let s of otherSettings">
-              <label class="form-label">{{ settingLabel(s.settingKey) }}</label>
-              <ng-container *ngIf="isBooleanSetting(s.settingKey); else searchModeOrText">
-                <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+    <!-- Preferences -->
+    <div class="settings-card" *ngIf="activeTab === 'preferences'" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveAppSettings()">
+      <div class="settings-card__head">System preferences</div>
+      <div class="settings-card__body">
+        <p class="text-muted small mb-2">Choose the home screen this shop should see. Save, then open Home again.</p>
+        <div class="receipt-pick">
+          <button type="button" class="receipt-pick__card"
+            [class.receipt-pick__card--active]="selectedDashboardLayout === 'simple'"
+            (click)="selectDashboardLayout('simple')">
+            <span class="receipt-pick__label">Easy home</span>
+            <span class="text-muted small">Today’s numbers only: sales, cash, collect, pay. No bills list, no date picker.</span>
+          </button>
+          <button type="button" class="receipt-pick__card"
+            [class.receipt-pick__card--active]="selectedDashboardLayout === 'full'"
+            (click)="selectDashboardLayout('full')">
+            <span class="receipt-pick__label">Detailed home</span>
+            <span class="text-muted small">Original overview: date picker, quick actions, inventory alerts, latest bills, best sellers.</span>
+          </button>
+        </div>
+        <div class="row g-2">
+          <div class="col-md-6" *ngFor="let s of otherSettings">
+            <label class="form-label">{{ settingLabel(s.settingKey) }}</label>
+            <ng-container *ngIf="isBooleanSetting(s.settingKey); else searchModeOrText">
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+            </ng-container>
+            <ng-template #searchModeOrText>
+              <ng-container *ngIf="isProductSearchModeSetting(s.settingKey); else textSetting">
+                <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="productSearchModeOptions" />
               </ng-container>
-              <ng-template #searchModeOrText>
-                <ng-container *ngIf="isProductSearchModeSetting(s.settingKey); else textSetting">
-                  <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="productSearchModeOptions" />
-                </ng-container>
-              </ng-template>
-              <ng-template #textSetting>
-                <input class="form-control form-control-sm" [(ngModel)]="s.settingValue" />
-              </ng-template>
-            </div>
+            </ng-template>
+            <ng-template #textSetting>
+              <input class="form-control form-control-sm" [(ngModel)]="s.settingValue" />
+            </ng-template>
           </div>
-          <div class="settings-card__actions">
-            <button class="btn btn-success btn-sm" type="button" (click)="saveAppSettings()" [disabled]="saving">Save Preferences</button>
+          <div class="col-md-6" *ngIf="appSettings.find(s => s.settingKey === 'EnabledReports')">
+            <label class="form-label">Extra reports</label>
+            <label class="form-check mt-1">
+              <input class="form-check-input" type="checkbox"
+                [checked]="extraReportEnabled('item-sales')"
+                (change)="toggleExtraReport('item-sales', $any($event.target).checked)" />
+              <span class="form-check-label">Item-wise sales</span>
+            </label>
           </div>
+        </div>
+        <div class="settings-card__actions">
+          <button class="btn btn-success btn-sm" type="button" (click)="saveAppSettings()" [disabled]="saving">Save preferences</button>
         </div>
       </div>
+    </div>
 
-      <!-- Database backup -->
-      <div class="settings-card settings-card--half">
-        <div class="settings-card__head">Portable database backup</div>
-        <div class="settings-card__body" *ngIf="backupPathSetting as backup">
-          <label class="form-label">SQL script file path</label>
-          <input
-            class="form-control form-control-sm mb-2"
-            [(ngModel)]="backup.settingValue"
-            placeholder="D:\InvDB.sql" />
-          <p class="text-muted small mb-2">
-            Exports the complete schema and data as a portable SQL script for SQL Server 2012 or later.
-            Existing files at this path are overwritten. Run it when users are not entering transactions.
-          </p>
-          <div class="settings-card__actions">
-            <button class="btn btn-outline-secondary btn-sm" type="button" (click)="saveBackupPath()" [disabled]="saving">
-              Save path
-            </button>
-            <button
-              class="btn btn-outline-primary btn-sm"
-              type="button"
-              (click)="createDatabaseBackup()"
-              [disabled]="backingUpDatabase">
-              {{ backingUpDatabase ? 'Exporting...' : 'Export SQL backup' }}
-            </button>
-          </div>
+    <!-- Backup -->
+    <div class="settings-card" *ngIf="activeTab === 'backup'">
+      <div class="settings-card__head">Portable database backup</div>
+      <div class="settings-card__body" *ngIf="backupPathSetting as backup">
+        <label class="form-label">SQL script file path</label>
+        <input
+          class="form-control form-control-sm mb-2"
+          [(ngModel)]="backup.settingValue"
+          placeholder="D:\InvDB.sql" />
+        <p class="text-muted small mb-2">
+          Exports the complete schema and data as a portable SQL script for SQL Server 2012 or later.
+          Existing files at this path are overwritten. Run it when users are not entering transactions.
+        </p>
+        <div class="settings-card__actions">
+          <button class="btn btn-outline-secondary btn-sm" type="button" (click)="saveBackupPath()" [disabled]="saving">
+            Save path
+          </button>
+          <button
+            class="btn btn-outline-primary btn-sm"
+            type="button"
+            (click)="createDatabaseBackup()"
+            [disabled]="backingUpDatabase">
+            {{ backingUpDatabase ? 'Exporting...' : 'Export SQL backup' }}
+          </button>
         </div>
+      </div>
+    </div>
+
+    <!-- Password -->
+    <div class="settings-card" *ngIf="activeTab === 'password'">
+      <div class="settings-card__head">My password</div>
+      <div class="settings-card__body">
+        <form [formGroup]="passwordForm" (ngSubmit)="changePassword()">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-4">
+              <label class="form-label">Current *</label>
+              <input type="password" class="form-control form-control-sm" formControlName="currentPassword" autocomplete="current-password" />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">New *</label>
+              <input type="password" class="form-control form-control-sm" formControlName="newPassword" autocomplete="new-password" />
+            </div>
+            <div class="col-md-3">
+              <label class="form-label">Confirm *</label>
+              <input type="password" class="form-control form-control-sm" formControlName="confirmPassword" autocomplete="new-password" />
+            </div>
+            <div class="col-md-2">
+              <button class="btn btn-success btn-sm w-100" type="submit" [disabled]="changingPassword">
+                {{ changingPassword ? '...' : 'Update' }}
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
   </div>

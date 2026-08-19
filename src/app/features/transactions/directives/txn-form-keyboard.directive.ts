@@ -100,9 +100,8 @@ export class TxnFormKeyboardDirective implements OnInit, OnDestroy {
   }
 
   /**
-   * When short keys are on:
-   * - Empty product search → main-keyboard short keys
-   * - Qty/price → main-keyboard short keys; numpad stays for numeric entry
+   * Empty product search → short keys.
+   * Qty / price → only if this key is assigned to a product (numpad stays numeric).
    */
   private allowShortKeyOnTextTarget(el: HTMLElement, event: KeyboardEvent): boolean {
     if (isNumpadKeyEvent(event)) return false;
@@ -113,6 +112,8 @@ export class TxnFormKeyboardDirective implements OnInit, OnDestroy {
     }
 
     const field = el.getAttribute('data-line-field');
-    return field === 'quantity' || field === 'unitPrice' || field === 'unitCost';
+    if (field !== 'quantity' && field !== 'unitPrice' && field !== 'unitCost') return false;
+    const key = normalizeProductShortKey(event.key);
+    return !!key && !!this.txnProductShortKeyMap?.[key];
   }
 }

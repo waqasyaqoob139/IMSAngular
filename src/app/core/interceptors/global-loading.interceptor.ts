@@ -10,7 +10,14 @@ export const globalLoadingInterceptor: HttpInterceptorFn = (req, next) => {
   const isTypeahead =
     req.method === 'GET'
     && (req.url.includes('/lookups/search') || req.params.has('search'));
-  const shouldTrack = !req.context.get(SKIP_GLOBAL_LOADING) && !isTypeahead;
+  const isBackgroundGet =
+    req.method === 'GET'
+    && (req.url.includes('/lookups')
+      || req.url.includes('/settings/client-profile')
+      || req.url.includes('/settings/company')
+      || req.url.includes('/settings/app-settings')
+      || req.url.includes('/dashboard'));
+  const shouldTrack = !req.context.get(SKIP_GLOBAL_LOADING) && !isTypeahead && !isBackgroundGet;
 
   if (!shouldTrack) return next(req);
 

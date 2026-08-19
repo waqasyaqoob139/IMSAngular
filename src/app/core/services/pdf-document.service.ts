@@ -394,10 +394,14 @@ export class PdfDocumentService {
       y += 4;
     }
 
-    const aligns = options.columns.map(c => c.align || 'left');
+    const contentW = pageW - margin * 2;
+    const bodyRows = options.rows.map(r => r.map(c => (c === '' || c == null ? '—' : String(c))));
+    const columnStyles = this.reportColumnStyles(doc, options.columns, bodyRows, contentW);
+
     autoTable(doc, {
       startY: y,
       margin: { left: margin, right: margin, bottom: 14 },
+      tableWidth: contentW,
       theme: 'striped',
       showHead: 'everyPage',
       headStyles: {
@@ -405,21 +409,30 @@ export class PdfDocumentService {
         textColor: 255,
         fontStyle: 'bold',
         fontSize: 8,
-        halign: 'left'
+        valign: 'middle',
+        cellPadding: { top: 2, bottom: 2, left: 1.6, right: 1.6 }
       },
       styles: {
         fontSize: 8,
         textColor: this.ink,
-        cellPadding: 2.1,
+        cellPadding: { top: 1.8, bottom: 1.8, left: 1.6, right: 1.6 },
         overflow: 'linebreak',
-        valign: 'middle'
+        valign: 'middle',
+        minCellHeight: 6.2
       },
       alternateRowStyles: {
         fillColor: this.tableStripe
       },
       head: [options.columns.map(c => c.header)],
-      body: options.rows.map(r => r.map(c => String(c ?? '—'))),
-      columnStyles: Object.fromEntries(aligns.map((align, i) => [i, { halign: align }]))
+      body: bodyRows,
+      columnStyles,
+      didParseCell: data => {
+        const align = options.columns[data.column.index]?.align || 'left';
+        data.cell.styles.halign = align;
+        if (align === 'right' || align === 'center') {
+          data.cell.styles.overflow = 'ellipsize';
+        }
+      }
     });
 
     const pageCount = doc.getNumberOfPages();
@@ -438,6 +451,86 @@ export class PdfDocumentService {
     }
 
     return doc.output('blob');
+  }
+
+  private reportColumnStyles(
+    doc: InstanceType<JsPdfCtor>,
+    columns: PdfReportColumn[],
+    rows: Array<Array<string>>,
+    contentW: number
+  ): Record<number, { halign: 'left' | 'right' | 'center'; cellWidth: number; overflow: 'linebreak' | 'ellipsize' }> {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    const pad = 3.4;
+    const sample = rows.slice(0, 120);
+    const colCount = columns.length;
+
+    const ideal = columns.map((col, i) => {
+      const headerW = doc.getTextWidth(col.header) + pad;
+      let bodyW = 0;
+      for (const row of sample) {
+        bodyW = Math.max(bodyW, doc.getTextWidth(String(row[i] ?? '')) + pad);
+      }
+      const numeric = col.align === 'right' || col.align === 'center';
+      if (numeric) {
+        return Math.min(Math.max(headerW, bodyW, 14), 36);
+      }
+      return Math.min(Math.max(headerW, Math.min(bodyW, 58), 22), 72);
+    });
+
+    const totalIdeal = ideal.reduce((sum, w) => sum + w, 0);
+    const widths = ideal.slice();
+
+    if (totalIdeal > contentW) {
+      let overflow = totalIdeal - contentW;
+      const flex = columns
+        .map((col, i) => ({
+          i,
+          flex: col.align === 'right' || col.align === 'center' ? 0.35 : 1,
+          min: col.align === 'right' || col.align === 'center' ? 14 : 18
+        }))
+        .filter(x => widths[x.i] > x.min);
+      const flexSum = flex.reduce((sum, x) => sum + x.flex, 0) || 1;
+      for (const item of flex) {
+        const cut = Math.min(overflow * (item.flex / flexSum), widths[item.i] - item.min);
+        widths[item.i] -= cut;
+        overflow -= cut;
+      }
+      if (overflow > 0.2) {
+        const share = overflow / colCount;
+        for (let i = 0; i < colCount; i++) widths[i] = Math.max(12, widths[i] - share);
+      }
+    } else if (totalIdeal < contentW - 0.4) {
+      const leftover = contentW - totalIdeal;
+      const textIdx = columns
+        .map((col, i) => (!col.align || col.align === 'left' ? i : -1))
+        .filter(i => i >= 0);
+      if (textIdx.length) {
+        const extra = leftover / textIdx.length;
+        textIdx.forEach(i => (widths[i] += extra));
+      } else {
+        const extra = leftover / colCount;
+        for (let i = 0; i < colCount; i++) widths[i] += extra;
+      }
+    }
+
+    const styles: Record<
+      number,
+      { halign: 'left' | 'right' | 'center'; cellWidth: number; overflow: 'linebreak' | 'ellipsize' }
+    > = {};
+    const rounded = widths.map(w => Math.round(w * 100) / 100);
+    const drift = contentW - rounded.reduce((sum, w) => sum + w, 0);
+    if (colCount) rounded[colCount - 1] = Math.max(12, rounded[colCount - 1] + drift);
+
+    columns.forEach((col, i) => {
+      const align = col.align || 'left';
+      styles[i] = {
+        halign: align,
+        cellWidth: rounded[i],
+        overflow: align === 'left' ? 'linebreak' : 'ellipsize'
+      };
+    });
+    return styles;
   }
 
   private async loadPdfLibs(): Promise<{ jsPDF: JsPdfCtor; autoTable: AutoTableFn }> {

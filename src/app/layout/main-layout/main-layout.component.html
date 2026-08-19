@@ -6,14 +6,17 @@
     </a>
 
     <button class="navbar-toggler" type="button"
-      (click)="toggleMobileMenu()"
+      (click)="toggleMobileMenu($event)"
       [attr.aria-expanded]="mobileMenuOpen"
       aria-controls="mainNav"
       aria-label="Toggle navigation">
       <span class="app-menu-icon" aria-hidden="true"></span>
     </button>
 
-    <div class="navbar-collapse app-nav-panel" id="mainNav" [class.app-nav-panel--open]="mobileMenuOpen"
+    <div class="navbar-collapse app-nav-panel" id="mainNav"
+      [class.app-nav-panel--open]="mobileMenuOpen"
+      [class.show]="mobileMenuOpen"
+      (click)="$event.stopPropagation()"
       role="navigation" aria-label="Main navigation">
       <ul
         class="navbar-nav me-auto mb-2 mb-lg-0 app-nav-menu"
@@ -128,6 +131,6 @@
 <button type="button" class="app-nav-backdrop" *ngIf="mobileMenuOpen"
   (click)="closeMobileMenu()" aria-label="Close navigation"></button>
 
-<main class="page-content" [attr.inert]="mobileMenuOpen ? '' : null" [attr.aria-hidden]="mobileMenuOpen">
+<main class="page-content" [class.page-content--menu-open]="mobileMenuOpen" [attr.aria-hidden]="mobileMenuOpen">
   <router-outlet></router-outlet>
 </main>

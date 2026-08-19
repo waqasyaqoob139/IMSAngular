@@ -56,6 +56,9 @@
 
 .navbar-toggler {
   border-color: var(--ims-border-strong);
+  touch-action: manipulation;
+  cursor: pointer;
+  -webkit-tap-highlight-color: rgba(15, 23, 42, 0.08);
 }
 
 .navbar-toggler-icon {
@@ -99,6 +102,9 @@
   border-radius: 999px;
   transition: background 0.15s, color 0.15s, box-shadow 0.15s;
   white-space: nowrap;
+  touch-action: manipulation;
+  cursor: pointer;
+  -webkit-tap-highlight-color: rgba(15, 23, 42, 0.08);
 
   &:hover {
     color: var(--ims-primary-dark) !important;
@@ -161,21 +167,29 @@
 @media (max-width: 991.98px) {
   .app-navbar {
     position: sticky;
-    z-index: 1040;
+    z-index: 1085;
     top: 0;
+    overflow: visible;
+    transform: none;
+    filter: none;
 
     .container-fluid {
       padding-right: 0.75rem !important;
       padding-left: 0.75rem !important;
+      overflow: visible;
+      transform: none;
+      filter: none;
     }
   }
 
   .app-navbar .navbar-toggler {
+    position: relative;
+    z-index: 1086;
     display: inline-flex !important;
     align-items: center;
     justify-content: center;
-    width: 2.35rem;
-    height: 2.35rem;
+    width: 2.75rem;
+    height: 2.75rem;
     padding: 0.3rem;
     border-radius: 0.5rem;
   }
@@ -186,23 +200,27 @@
 
   .app-navbar .app-nav-panel {
     position: fixed;
-    z-index: 1045;
+    z-index: 1080;
     top: 3.15rem;
     bottom: 0;
     left: 0;
     width: min(88vw, 22rem);
+    height: auto;
+    max-height: none;
     display: none !important;
     flex-direction: column;
     align-items: stretch;
-    padding: 0.75rem;
+    padding: 0.75rem 0.75rem calc(0.85rem + env(safe-area-inset-bottom, 0px));
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     background: #fff;
     border-top: 1px solid var(--ims-border);
     box-shadow: 12px 0 28px rgba(15, 23, 42, 0.2);
 
-    &.app-nav-panel--open {
+    &.app-nav-panel--open,
+    &.show {
       display: flex !important;
     }
   }
@@ -224,6 +242,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      min-height: 2.75rem;
       padding: 0.62rem 0.7rem !important;
       text-align: left;
       border: 0;
@@ -245,10 +264,15 @@
     }
 
     .dropdown-item {
+      display: flex;
+      align-items: center;
+      min-height: 2.65rem;
       padding: 0.55rem 0.7rem;
       border-radius: 0.4rem;
       font-size: 0.8rem;
       white-space: normal;
+      touch-action: manipulation;
+      cursor: pointer;
     }
 
     .dropdown-divider {
@@ -265,13 +289,19 @@
 
   .app-nav-backdrop {
     position: fixed;
-    z-index: 1035;
-    inset: 3.15rem 0 0;
+    z-index: 1070;
+    inset: 0;
     display: block;
     padding: 0;
     border: 0;
     background: rgba(15, 23, 42, 0.48);
+    touch-action: manipulation;
   }
+}
+
+.page-content--menu-open {
+  pointer-events: none;
+  user-select: none;
 }
 
 @media (min-width: 992px) {

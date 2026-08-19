@@ -76,6 +76,7 @@ const routes: Routes = [
       { path: 'reports/stock', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'stock' } },
       { path: 'reports/profit', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'profit' } },
       { path: 'reports/expenses', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'expenses' } },
+      { path: 'reports/item-sales', component: ReportsHubComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsSummary), reportType: 'item-sales' } },
       { path: 'reports/ledgers', component: LedgersComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsLedgers) } },
       { path: 'reports/cash-bank', component: CashBankComponent, canActivate: [permissionGuard], data: { permission: groupedPagePermissionOrFull(PERMISSIONS.reportsCashBank) } },
       { path: 'settings', component: SettingsComponent, canActivate: [permissionGuard], data: { permission: PERMISSIONS.settings } },

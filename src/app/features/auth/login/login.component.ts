@@ -2,6 +2,7 @@ import { Component } from '@angular/core';
 import { FormBuilder, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
+import { GlobalLoadingService } from '../../../core/services/global-loading.service';
 import { getDefaultRouteForPermissions } from '../../../core/utils/route-access';
 import { getApiErrorMessage } from '../../../core/models/api.models';
 import { blockSaveIfInvalid } from '../../../core/utils/form-validation';
@@ -21,7 +22,8 @@ export class LoginComponent {
   constructor(
     private fb: FormBuilder,
     private auth: AuthService,
-    private router: Router
+    private router: Router,
+    private globalLoading: GlobalLoadingService
   ) {
     this.form = this.fb.group({
       username: ['', [Validators.required]],
@@ -38,20 +40,15 @@ export class LoginComponent {
 
     this.loading = true;
     this.errorMessage = '';
+    this.globalLoading.hold('login');
     const { username, password } = this.form.getRawValue();
 
     this.auth.login(username!, password!).subscribe({
-      next: (res: { success: boolean; message?: string }) => {
-        this.loading = false;
-        if (res.success) {
-          const perms = this.auth.currentUser()?.permissions;
-          this.router.navigateByUrl(getDefaultRouteForPermissions(perms));
-        } else {
-          this.errorMessage = res.message ?? 'Login failed.';
-        }
+      next: res => {
+        void this.afterLogin(res);
       },
       error: (err: { status?: number }) => {
-        this.loading = false;
+        this.finishLoginWait();
         if (err?.status === 0) {
           this.errorMessage = `Cannot connect to API. Check the API is running at ${environment.apiUrl}`;
         } else if (err?.status === 401) {
@@ -61,5 +58,25 @@ export class LoginComponent {
         }
       }
     });
+  }
+
+  private async afterLogin(res: { success: boolean; message?: string }): Promise<void> {
+    if (!res.success) {
+      this.finishLoginWait();
+      this.errorMessage = res.message ?? 'Login failed.';
+      return;
+    }
+
+    try {
+      const perms = this.auth.currentUser()?.permissions;
+      await this.router.navigateByUrl(getDefaultRouteForPermissions(perms));
+    } finally {
+      this.finishLoginWait();
+    }
+  }
+
+  private finishLoginWait(): void {
+    this.loading = false;
+    this.globalLoading.release('login');
   }
 }

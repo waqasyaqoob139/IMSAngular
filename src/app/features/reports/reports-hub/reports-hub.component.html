@@ -50,16 +50,55 @@
         </ng-container>
 
         <ng-container *ngIf="activeTab !== 'stock'">
-          <div class="btn-group btn-group-sm report-workspace__presets">
-            <button type="button" class="btn btn-outline-secondary" (click)="applyDateRange('today')">Today</button>
-            <button type="button" class="btn btn-outline-secondary" (click)="applyDateRange('week')">Week</button>
-            <button type="button" class="btn btn-outline-secondary" (click)="applyDateRange('month')">Month</button>
-          </div>
           <app-date-picker [(ngModel)]="fromDate" ariaLabel="From date" (ngModelChange)="reloadActiveReport()" />
           <app-date-picker [(ngModel)]="toDate" ariaLabel="To date" (ngModelChange)="reloadActiveReport()" />
 
           <app-searchable-select
-            *ngIf="activeTab === 'sales' || activeTab === 'purchases'"
+            *ngIf="activeTab === 'sales'"
+            [ngModel]="salesView"
+            [items]="salesViewOptions"
+            placeholder="View"
+            [small]="true"
+            (selectionChange)="onSalesViewChange($event)" />
+
+          <app-searchable-select
+            *ngIf="activeTab === 'purchases'"
+            [ngModel]="purchaseView"
+            [items]="purchaseViewOptions"
+            placeholder="View"
+            [small]="true"
+            (selectionChange)="onPurchaseViewChange($event)" />
+
+          <app-searchable-select
+            *ngIf="activeTab === 'expenses'"
+            [ngModel]="expenseView"
+            [items]="expenseViewOptions"
+            placeholder="View"
+            [small]="true"
+            (selectionChange)="onExpenseViewChange($event)" />
+
+          <app-searchable-select
+            *ngIf="activeTab === 'sales'"
+            [(ngModel)]="customerId"
+            [items]="customerSelectOptions"
+            [nullable]="true"
+            [small]="true"
+            nullLabel="All customers"
+            placeholder="Customer"
+            (selectionChange)="onCustomerSelected($event)" />
+
+          <app-searchable-select
+            *ngIf="activeTab === 'purchases'"
+            [(ngModel)]="supplierId"
+            [items]="supplierSelectOptions"
+            [nullable]="true"
+            [small]="true"
+            nullLabel="All suppliers"
+            placeholder="Supplier"
+            (selectionChange)="onSupplierSelected($event)" />
+
+          <app-searchable-select
+            *ngIf="activeTab === 'sales' || activeTab === 'purchases' || activeTab === 'item-sales'"
             class="report-filter--wide"
             [(ngModel)]="productId"
             [items]="productSelectOptions"
@@ -71,7 +110,7 @@
             (searchChange)="onProductSearch($event)"
             (selectionChange)="onProductSelected($event)" />
 
-          <label class="report-toggle report-toggle--sm" *ngIf="activeTab === 'sales' || activeTab === 'purchases'">
+          <label class="report-toggle report-toggle--sm" *ngIf="(activeTab === 'sales' && salesView !== 'item') || (activeTab === 'purchases' && purchaseView !== 'item')">
             <input type="checkbox" [(ngModel)]="hideFullyReturned" (change)="onHideFullyReturnedChange()" />
             Hide returned
           </label>
@@ -81,20 +120,38 @@
       </div>
 
       <div class="report-workspace__toolbar-kpis">
-        <ng-container *ngIf="activeTab === 'sales' && salesSummary as s">
+        <ng-container *ngIf="activeTab === 'sales' && salesView !== 'item' && displayedSalesSummary as s">
           <div class="report-kpi">
             <div class="stat-card stat-card--dense stat-card--primary"><span>Gross</span><strong>{{ s.grossSales | number:'1.2-2' }}</strong></div>
+            <div class="stat-card stat-card--dense"><span>Discount</span><strong>−{{ (s.discountTotal || 0) | number:'1.2-2' }}</strong></div>
             <div class="stat-card stat-card--dense stat-card--danger"><span>Returns</span><strong>−{{ s.returnsInPeriod | number:'1.2-2' }}</strong></div>
             <div class="stat-card stat-card--dense stat-card--success"><span>Net</span><strong>{{ s.netSales | number:'1.2-2' }}</strong></div>
             <div class="stat-card stat-card--dense"><span>Profit</span><strong><app-masked-profit [value]="s.netProfit"></app-masked-profit></strong></div>
           </div>
         </ng-container>
 
-        <ng-container *ngIf="activeTab === 'purchases' && purchaseSummary as s">
+        <ng-container *ngIf="activeTab === 'sales' && salesView === 'item' && itemSalesSummary as itemSum">
+          <div class="report-kpi">
+            <div class="stat-card stat-card--dense stat-card--primary"><span>Qty</span><strong>{{ itemSum.netQuantity | number:'1.0-2' }}</strong></div>
+            <div class="stat-card stat-card--dense"><span>Amount</span><strong>{{ itemSum.netAmount | number:'1.2-2' }}</strong></div>
+            <div class="stat-card stat-card--dense stat-card--success"><span>Profit</span><strong><app-masked-profit [value]="itemSum.netProfit"></app-masked-profit></strong></div>
+          </div>
+        </ng-container>
+
+        <ng-container *ngIf="activeTab === 'purchases' && purchaseView !== 'item' && displayedPurchaseSummary as s">
           <div class="report-kpi">
             <div class="stat-card stat-card--dense stat-card--primary"><span>Gross</span><strong>{{ s.grossPurchases | number:'1.2-2' }}</strong></div>
+            <div class="stat-card stat-card--dense"><span>Discount</span><strong>−{{ (s.discountTotal || 0) | number:'1.2-2' }}</strong></div>
             <div class="stat-card stat-card--dense stat-card--danger"><span>Returns</span><strong>−{{ s.returnsInPeriod | number:'1.2-2' }}</strong></div>
             <div class="stat-card stat-card--dense stat-card--success"><span>Net</span><strong>{{ s.netPurchases | number:'1.2-2' }}</strong></div>
+          </div>
+        </ng-container>
+
+        <ng-container *ngIf="activeTab === 'purchases' && purchaseView === 'item' && itemPurchaseSummary as itemPur">
+          <div class="report-kpi">
+            <div class="stat-card stat-card--dense stat-card--primary"><span>Qty</span><strong>{{ itemPur.netQuantity | number:'1.0-2' }}</strong></div>
+            <div class="stat-card stat-card--dense"><span>Gross</span><strong>{{ itemPur.grossAmount | number:'1.2-2' }}</strong></div>
+            <div class="stat-card stat-card--dense stat-card--success"><span>Net</span><strong>{{ itemPur.netAmount | number:'1.2-2' }}</strong></div>
           </div>
         </ng-container>
 
@@ -144,7 +201,7 @@
 
     <!-- Sales -->
     <div *ngIf="!loading && activeTab === 'sales'">
-      <div class="data-table-wrap report-table-wrap">
+      <div class="data-table-wrap report-table-wrap" *ngIf="salesView === 'invoice'">
         <table class="data-table report-table">
           <thead>
             <tr>
@@ -163,7 +220,7 @@
           <tbody>
             <tr *ngIf="salesRows.length === 0" class="empty-row">
               <td colspan="10">
-                No active sales in range{{ hideFullyReturned ? ' (fully returned invoices are hidden)' : '' }}{{ productId ? ' for the selected item' : '' }}.
+                No active sales in range{{ hideFullyReturned ? ' (fully returned invoices are hidden)' : '' }}{{ productId ? ' for the selected item' : '' }}{{ customerId ? ' for the selected customer' : '' }}.
               </td>
             </tr>
             <tr *ngFor="let r of salesRows" [class.row-muted]="r.returnStatus === 'Partial'">
@@ -186,11 +243,73 @@
           </tbody>
         </table>
       </div>
+
+      <div class="data-table-wrap report-table-wrap" *ngIf="salesView === 'item'">
+        <table class="data-table report-table">
+          <thead>
+            <tr>
+              <th class="text-start">Item</th>
+              <th class="text-end">Qty</th>
+              <th class="text-end">Rate</th>
+              <th class="text-end">Returned</th>
+              <th class="text-end">Net qty</th>
+              <th class="text-end">Amount</th>
+              <th class="text-end">Profit</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngIf="itemSalesRows.length === 0" class="empty-row">
+              <td colspan="7">No item sales in range{{ customerId ? ' for the selected customer' : '' }}.</td>
+            </tr>
+            <tr *ngFor="let r of itemSalesRows">
+              <td class="text-start" [title]="r.productName">{{ r.productName }}</td>
+              <td class="text-end">{{ r.quantitySold | number:'1.0-2' }}</td>
+              <td class="text-end">{{ r.avgRate | number:'1.2-2' }}</td>
+              <td class="text-end">{{ r.quantityReturned | number:'1.0-2' }}</td>
+              <td class="text-end">{{ r.netQuantity | number:'1.0-2' }}</td>
+              <td class="text-end"><strong>{{ r.netAmount | number:'1.2-2' }}</strong></td>
+              <td class="text-end"><app-masked-profit [value]="r.netProfit" [showToggle]="false"></app-masked-profit></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="data-table-wrap report-table-wrap" *ngIf="salesView === 'customer'">
+        <table class="data-table report-table">
+          <thead>
+            <tr>
+              <th class="text-start">Customer</th>
+              <th class="text-end">Bills</th>
+              <th class="text-end">Qty</th>
+              <th class="text-end">Gross</th>
+              <th class="text-end">Returned</th>
+              <th class="text-end">Net</th>
+              <th class="text-end">Profit</th>
+              <th class="text-end">Balance</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngIf="customerSalesRows.length === 0" class="empty-row">
+              <td colspan="8">No customer sales in range.</td>
+            </tr>
+            <tr *ngFor="let r of customerSalesRows">
+              <td class="text-start" [title]="r.customerName">{{ r.customerName | displayEmpty }}</td>
+              <td class="text-end">{{ r.billCount }}</td>
+              <td class="text-end">{{ r.netQuantity | number:'1.0-2' }}</td>
+              <td class="text-end">{{ r.grossAmount | number:'1.2-2' }}</td>
+              <td class="text-end text-danger">{{ r.returnedAmount > 0 ? ('−' + (r.returnedAmount | number:'1.2-2')) : '—' }}</td>
+              <td class="text-end"><strong>{{ r.netAmount | number:'1.2-2' }}</strong></td>
+              <td class="text-end"><app-masked-profit [value]="r.netProfit" [showToggle]="false"></app-masked-profit></td>
+              <td class="text-end">{{ r.balanceAmount | number:'1.2-2' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Purchases -->
     <div *ngIf="!loading && activeTab === 'purchases'">
-      <div class="data-table-wrap report-table-wrap">
+      <div class="data-table-wrap report-table-wrap" *ngIf="purchaseView === 'invoice'">
         <table class="data-table report-table">
           <thead>
             <tr>
@@ -208,7 +327,7 @@
           <tbody>
             <tr *ngIf="purchaseRows.length === 0" class="empty-row">
               <td colspan="9">
-                No active purchases in range{{ hideFullyReturned ? ' (fully returned invoices are hidden)' : '' }}{{ productId ? ' for the selected item' : '' }}.
+                No active purchases in range{{ hideFullyReturned ? ' (fully returned invoices are hidden)' : '' }}{{ productId ? ' for the selected item' : '' }}{{ supplierId ? ' for the selected supplier' : '' }}.
               </td>
             </tr>
             <tr *ngFor="let r of purchaseRows" [class.row-muted]="r.returnStatus === 'Partial'">
@@ -230,6 +349,64 @@
           </tbody>
         </table>
       </div>
+
+      <div class="data-table-wrap report-table-wrap" *ngIf="purchaseView === 'item'">
+        <table class="data-table report-table">
+          <thead>
+            <tr>
+              <th class="text-start">Item</th>
+              <th class="text-end">Qty</th>
+              <th class="text-end">Rate</th>
+              <th class="text-end">Returned</th>
+              <th class="text-end">Net qty</th>
+              <th class="text-end">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngIf="itemPurchaseRows.length === 0" class="empty-row">
+              <td colspan="6">No item purchases in range{{ supplierId ? ' for the selected supplier' : '' }}.</td>
+            </tr>
+            <tr *ngFor="let r of itemPurchaseRows">
+              <td class="text-start" [title]="r.productName">{{ r.productName }}</td>
+              <td class="text-end">{{ r.quantityPurchased | number:'1.0-2' }}</td>
+              <td class="text-end">{{ r.avgRate | number:'1.2-2' }}</td>
+              <td class="text-end">{{ r.quantityReturned | number:'1.0-2' }}</td>
+              <td class="text-end">{{ r.netQuantity | number:'1.0-2' }}</td>
+              <td class="text-end"><strong>{{ r.netAmount | number:'1.2-2' }}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="data-table-wrap report-table-wrap" *ngIf="purchaseView === 'supplier'">
+        <table class="data-table report-table">
+          <thead>
+            <tr>
+              <th class="text-start">Supplier</th>
+              <th class="text-end">Bills</th>
+              <th class="text-end">Qty</th>
+              <th class="text-end">Gross</th>
+              <th class="text-end">Returned</th>
+              <th class="text-end">Net</th>
+              <th class="text-end">Balance</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngIf="supplierPurchaseRows.length === 0" class="empty-row">
+              <td colspan="7">No supplier purchases in range.</td>
+            </tr>
+            <tr *ngFor="let r of supplierPurchaseRows">
+              <td class="text-start" [title]="r.supplierName">{{ r.supplierName | displayEmpty }}</td>
+              <td class="text-end">{{ r.billCount }}</td>
+              <td class="text-end">{{ r.netQuantity | number:'1.0-2' }}</td>
+              <td class="text-end">{{ r.grossAmount | number:'1.2-2' }}</td>
+              <td class="text-end text-danger">{{ r.returnedAmount > 0 ? ('−' + (r.returnedAmount | number:'1.2-2')) : '—' }}</td>
+              <td class="text-end"><strong>{{ r.netAmount | number:'1.2-2' }}</strong></td>
+              <td class="text-end">{{ r.balanceAmount | number:'1.2-2' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Stock -->
@@ -239,7 +416,6 @@
           <thead>
             <tr>
               <th class="text-start">Product</th>
-              <th class="text-start">SKU</th>
               <th class="text-start">Category</th>
               <th class="text-end">Stock</th>
               <th class="text-end">Min</th>
@@ -251,7 +427,7 @@
           </thead>
           <tbody>
             <tr *ngIf="stockRows.length === 0" class="empty-row">
-              <td colspan="9">
+              <td colspan="8">
                 {{ stockView === 'low'
                   ? (!lowStockUseMinLevel && lowStockMax === 0 ? 'No out-of-stock items.' : 'No low-stock items for this filter.')
                   : 'No products found.' }}
@@ -259,7 +435,6 @@
             </tr>
             <tr *ngFor="let r of stockRows" [class.row-muted]="r.currentStock <= 0">
               <td class="text-start" [title]="r.productName">{{ r.productName }}</td>
-              <td class="text-start report-cell-truncate" [title]="r.sku || ''">{{ r.sku | displayEmpty }}</td>
               <td class="text-start" [title]="r.categoryName || ''">{{ r.categoryName | displayEmpty }}</td>
               <td class="text-end">
                 <strong [class.text-danger]="r.currentStock > 0 && r.currentStock <= 5">{{ r.currentStock | number:'1.0-2' }}</strong>
@@ -281,7 +456,7 @@
 
     <!-- Expenses -->
     <div *ngIf="!loading && activeTab === 'expenses'">
-      <div class="data-table-wrap report-table-wrap">
+      <div class="data-table-wrap report-table-wrap" *ngIf="expenseView === 'detail'">
         <table class="data-table report-table">
           <thead>
             <tr>
@@ -302,6 +477,28 @@
               <td class="text-start" [title]="r.categoryName">{{ r.categoryName | displayEmpty }}</td>
               <td class="text-end">{{ r.amount | number:'1.2-2' }}</td>
               <td class="text-start report-cell-truncate" [title]="r.description || ''">{{ r.description | displayEmpty }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="data-table-wrap report-table-wrap" *ngIf="expenseView === 'category'">
+        <table class="data-table report-table">
+          <thead>
+            <tr>
+              <th class="text-start">Category</th>
+              <th class="text-end">Entries</th>
+              <th class="text-end">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngIf="expenseCategoryRows.length === 0" class="empty-row">
+              <td colspan="3">No expenses in range.</td>
+            </tr>
+            <tr *ngFor="let r of expenseCategoryRows">
+              <td class="text-start">{{ r.categoryName | displayEmpty }}</td>
+              <td class="text-end">{{ r.count }}</td>
+              <td class="text-end"><strong>{{ r.amount | number:'1.2-2' }}</strong></td>
             </tr>
           </tbody>
         </table>

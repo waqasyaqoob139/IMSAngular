@@ -1,0 +1,35 @@
+<div class="txn-save-confirm txn-day-summary" *ngIf="open" (keydown)="onKeydown($event)">
+  <div class="txn-save-confirm__backdrop" (click)="closed.emit()"></div>
+  <div
+    class="txn-save-confirm__panel"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="txn-day-summary-title"
+    (click)="$event.stopPropagation()">
+    <h6 id="txn-day-summary-title" class="txn-save-confirm__title">{{ title }}</h6>
+    <p class="txn-save-confirm__lead">Totals for the selected date. Press F9 or Esc to close.</p>
+
+    <div class="txn-save-confirm__summary" *ngIf="loading">Loading…</div>
+    <div class="txn-save-confirm__summary" *ngIf="!loading && errorMessage">{{ errorMessage }}</div>
+    <div class="txn-save-confirm__summary" *ngIf="!loading && !errorMessage">
+      <div class="txn-save-confirm__row" *ngFor="let s of stats">
+        <span>{{ s.label }}</span>
+        <strong
+          [class.text-danger]="s.tone === 'danger'"
+          [class.text-success]="s.tone === 'success'">
+          <ng-container *ngIf="s.masked; else plainValue">
+            <app-masked-profit [value]="s.value"></app-masked-profit>
+          </ng-container>
+          <ng-template #plainValue>{{ s.integer ? (s.value | number:'1.0-0') : (s.value | number:'1.2-2') }}</ng-template>
+        </strong>
+      </div>
+      <div class="txn-save-confirm__row" *ngIf="stats.length === 0">
+        <span>No transactions on this date.</span>
+      </div>
+    </div>
+
+    <div class="txn-save-confirm__actions">
+      <button type="button" class="btn btn-secondary" (click)="closed.emit()">Close</button>
+    </div>
+  </div>
+</div>

@@ -14,6 +14,7 @@ import { TxnAutofocusDirective } from './directives/txn-autofocus.directive';
 import { TxnFormKeyboardDirective } from './directives/txn-form-keyboard.directive';
 import { TxnProductBrowseComponent } from './shared/txn-product-browse.component';
 import { TxnSaveConfirmComponent } from './shared/txn-save-confirm.component';
+import { TxnDaySummaryComponent } from './shared/txn-day-summary.component';
 import { SharedModule } from '../../shared/shared.module';
 import { SearchableSelectComponent } from '../../shared/components/searchable-select/searchable-select.component';
 import { AppDatePipe } from '../../shared/pipes/app-date.pipe';
@@ -30,7 +31,8 @@ import { AppDatePipe } from '../../shared/pipes/app-date.pipe';
     TxnFormKeyboardDirective,
     TxnAutofocusDirective,
     TxnProductBrowseComponent,
-    TxnSaveConfirmComponent
+    TxnSaveConfirmComponent,
+    TxnDaySummaryComponent
   ],
   imports: [
     CommonModule,

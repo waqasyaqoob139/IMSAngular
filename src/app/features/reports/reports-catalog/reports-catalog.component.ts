@@ -1,6 +1,7 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
+import { ClientProfileService } from '../../../core/services/client-profile.service';
 import { PERMISSIONS } from '../../../core/models/permissions';
 
 type SummaryRoute = 'sales' | 'purchases' | 'stock' | 'profit' | 'expenses';
@@ -15,6 +16,7 @@ export class ReportsCatalogComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
+  private readonly clientProfile = inject(ClientProfileService);
   readonly p = PERMISSIONS;
 
   ngOnInit(): void {
@@ -43,6 +45,10 @@ export class ReportsCatalogComponent implements OnInit {
 
   get canCashBank(): boolean {
     return this.auth.canReportsPage(this.p.reportsCashBank);
+  }
+
+  isEnabled(reportId: string): boolean {
+    return this.clientProfile.isReportEnabled(reportId);
   }
 }
 

@@ -185,6 +185,14 @@
         (confirmed)="confirmSave($event)"
         (cancelled)="cancelSaveConfirm()">
       </app-txn-save-confirm>
+      <app-txn-day-summary
+        [open]="showDaySummary"
+        [title]="daySummaryTitle"
+        [loading]="daySummaryLoading"
+        [errorMessage]="daySummaryError"
+        [stats]="daySummaryStats"
+        (closed)="closeDaySummary()">
+      </app-txn-day-summary>
       <div class="purchase-layout">
         <div class="pos-main-col">
           <div class="section-card section-card--invoice">
@@ -374,22 +382,21 @@
                         </ng-container>
                         <ng-template #filledProductCell>
                           <span class="line-product-name">{{ productLabel(lines.at(i).get('productId')?.value) }}</span>
-                          <span class="line-product-sku" *ngIf="productSku(lines.at(i).get('productId')?.value)">{{ productSku(lines.at(i).get('productId')?.value) }}</span>
                         </ng-template>
                       </td>
                       <ng-container *ngIf="!isTrailingEmptyRow(i); else trailingQtyCost">
                         <td class="col-qty">
-                          <input type="number" class="form-control form-control-sm" formControlName="quantity"
+                          <input type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="quantity"
                                  [attr.data-line-index]="i" data-line-field="quantity"
-                                 step="1" min="1" (input)="onQuantityChanged(i)" (focus)="onLineFocus(i)"
+                                 autocomplete="off" (input)="onQuantityChanged(i)" (focus)="onLineFocus(i)"
                                  (keydown)="onLineFieldKeydown($event, i)"
                                  (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'quantity')"
                                  (keydown.tab)="onLineTab(i, 'quantity', $event)" />
                         </td>
                         <td class="col-cost">
-                          <input type="number" class="form-control form-control-sm" formControlName="unitCost"
+                          <input type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="unitCost"
                                  [attr.data-line-index]="i" data-line-field="unitCost"
-                                 step="0.01" min="0" (focus)="onLineFocus(i)"
+                                 autocomplete="off" (focus)="onLineFocus(i)"
                                  (keydown)="onLineFieldKeydown($event, i)"
                                  (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'unitCost')"
                                  (keydown.tab)="onLineTab(i, 'unitCost', $event)" />
@@ -411,7 +418,7 @@
                   </tbody>
                 </table>
               </div>
-              <p class="pos-kbd-hint mb-0">Tab fields with Enter · Product → Qty → Cost → next line · Delete removes row · Ctrl+S save · Alt+N new · Esc cancel</p>
+              <p class="pos-kbd-hint mb-0">Enter moves fields · F2 search item · F9 day totals · Delete removes row · Ctrl+S save · Alt+N new · Esc cancel</p>
             </div>
           </div>
 
@@ -490,11 +497,12 @@
               </label>
             </div>
 
-            <div *ngIf="paymentMode === 'partial'" class="mt-2">
-              <label class="form-label">Amount paying now</label>
+            <div class="mt-2">
+              <label class="form-label">Received</label>
               <input type="number" class="form-control" data-txn-focus="partial-amount"
                 [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
-                step="0.01" min="0" [max]="grandTotal"
+                step="0.01" min="0"
+                (ngModelChange)="onReceivedChanged()"
                 (keydown.enter)="onPartialPayEnter($event)" />
             </div>
 

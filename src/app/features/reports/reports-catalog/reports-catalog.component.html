@@ -7,37 +7,42 @@
   </div>
 
   <div class="report-catalog__grid">
-    <a *ngIf="canSummary" class="report-catalog__card" routerLink="/reports/sales">
+    <a *ngIf="canSummary && isEnabled('sales')" class="report-catalog__card" routerLink="/reports/sales">
       <div class="report-catalog__card-title">Sales</div>
-      <div class="report-catalog__card-sub">Invoices, returns, net profit</div>
+      <div class="report-catalog__card-sub">Invoice, item, or customer wise — qty, rate, profit</div>
     </a>
 
-    <a *ngIf="canSummary" class="report-catalog__card" routerLink="/reports/purchases">
+    <a *ngIf="canSummary && isEnabled('purchases')" class="report-catalog__card" routerLink="/reports/purchases">
       <div class="report-catalog__card-title">Purchases</div>
-      <div class="report-catalog__card-sub">Bills, returns, net profit</div>
+      <div class="report-catalog__card-sub">Invoice, item, or supplier wise</div>
     </a>
 
-    <a *ngIf="canSummary" class="report-catalog__card" routerLink="/reports/stock">
+    <a *ngIf="canSummary && isEnabled('stock')" class="report-catalog__card" routerLink="/reports/stock">
       <div class="report-catalog__card-title">Stock</div>
       <div class="report-catalog__card-sub">Low stock and out-of-stock list</div>
     </a>
 
-    <a *ngIf="canSummary" class="report-catalog__card" routerLink="/reports/profit">
+    <a *ngIf="canSummary && isEnabled('profit')" class="report-catalog__card" routerLink="/reports/profit">
       <div class="report-catalog__card-title">Profit</div>
       <div class="report-catalog__card-sub">Sales, COGS, expenses, net profit</div>
     </a>
 
-    <a *ngIf="canSummary" class="report-catalog__card" routerLink="/reports/expenses">
+    <a *ngIf="canSummary && isEnabled('expenses')" class="report-catalog__card" routerLink="/reports/expenses">
       <div class="report-catalog__card-title">Expenses</div>
-      <div class="report-catalog__card-sub">Period expenses by category</div>
+      <div class="report-catalog__card-sub">Expense-wise or category-wise</div>
     </a>
 
-    <a *ngIf="canLedgers" class="report-catalog__card" routerLink="/reports/ledgers">
+    <a *ngIf="canSummary && isEnabled('item-sales')" class="report-catalog__card" routerLink="/reports/sales" [queryParams]="{ view: 'item' }">
+      <div class="report-catalog__card-title">Item-wise sales</div>
+      <div class="report-catalog__card-sub">Qty, rate, amount and profit by product</div>
+    </a>
+
+    <a *ngIf="canLedgers && isEnabled('ledgers')" class="report-catalog__card" routerLink="/reports/ledgers">
       <div class="report-catalog__card-title">Ledgers</div>
       <div class="report-catalog__card-sub">Customer, supplier and product ledger</div>
     </a>
 
-    <a *ngIf="canCashBank" class="report-catalog__card" routerLink="/reports/cash-bank">
+    <a *ngIf="canCashBank && isEnabled('cash-bank')" class="report-catalog__card" routerLink="/reports/cash-bank">
       <div class="report-catalog__card-title">Cash &amp; Bank</div>
       <div class="report-catalog__card-sub">Account balances and transaction book</div>
     </a>

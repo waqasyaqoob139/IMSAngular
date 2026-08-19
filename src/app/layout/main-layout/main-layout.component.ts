@@ -3,6 +3,7 @@ import { NavigationEnd, Router } from '@angular/router';
 import { filter, Subscription } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { CompanyBrandingService } from '../../core/services/company-branding.service';
+import { ClientProfileService } from '../../core/services/client-profile.service';
 import { TxnHoldService } from '../../core/services/txn-hold.service';
 import { shouldBlockPageShortcut } from '../../core/utils/txn-keyboard';
 import { PERMISSIONS } from '../../core/models/permissions';
@@ -26,11 +27,13 @@ export class MainLayoutComponent implements OnInit, OnDestroy {
     private router: Router,
     private txnHold: TxnHoldService,
     private cdr: ChangeDetectorRef,
-    readonly branding: CompanyBrandingService
+    readonly branding: CompanyBrandingService,
+    private clientProfile: ClientProfileService
   ) {}
 
   ngOnInit(): void {
     this.branding.load();
+    this.clientProfile.load();
     this.draftsSub = this.txnHold.draftsChanged$.subscribe(() => this.cdr.markForCheck());
     this.routerSub = this.router.events
       .pipe(filter(event => event instanceof NavigationEnd))
@@ -58,7 +61,9 @@ export class MainLayoutComponent implements OnInit, OnDestroy {
     });
   }
 
-  toggleMobileMenu(): void {
+  toggleMobileMenu(event?: Event): void {
+    event?.preventDefault();
+    event?.stopPropagation();
     this.mobileMenuOpen = !this.mobileMenuOpen;
     if (!this.mobileMenuOpen) this.mobileOpenSection = null;
     document.body.classList.toggle('ims-mobile-menu-open', this.mobileMenuOpen);
@@ -71,6 +76,7 @@ export class MainLayoutComponent implements OnInit, OnDestroy {
   }
 
   toggleMobileSection(section: string, event: Event): void {
+    if (window.innerWidth >= 992) return;
     event.preventDefault();
     event.stopPropagation();
     this.mobileOpenSection = this.mobileOpenSection === section ? null : section;

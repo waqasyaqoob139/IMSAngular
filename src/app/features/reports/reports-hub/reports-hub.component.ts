@@ -8,6 +8,7 @@ import { ListPagination, QueryParams } from '../../../core/utils/list-pagination
 import { mapNamedOptions, SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { formatAppDate } from '../../../core/utils/date-format';
 import { ReportSummaryCard } from '../../../shared/components/report-summary/report-summary.component';
+import { LookupsService } from '../../../core/services/lookups.service';
 
 interface SalesReportRow {
   saleId: number;
@@ -32,6 +33,7 @@ interface SalesReportSummary {
   grossProfit: number;
   returnProfitInPeriod: number;
   netProfit: number;
+  discountTotal: number;
 }
 
 interface SalesReport {
@@ -57,6 +59,7 @@ interface PurchaseReportSummary {
   grossPurchases: number;
   returnsInPeriod: number;
   netPurchases: number;
+  discountTotal: number;
 }
 
 interface PurchaseReport {
@@ -94,10 +97,105 @@ interface ExpenseReportRow {
   description: string | null;
 }
 
+interface ItemSalesReportRow {
+  productId: number;
+  productName: string;
+  sku: string;
+  quantitySold: number;
+  quantityReturned: number;
+  netQuantity: number;
+  avgRate: number;
+  grossAmount: number;
+  netAmount: number;
+  grossProfit: number;
+  netProfit: number;
+}
+
+interface ItemSalesReportSummary {
+  quantitySold: number;
+  quantityReturned: number;
+  netQuantity: number;
+  grossAmount: number;
+  netAmount: number;
+  grossProfit: number;
+  netProfit: number;
+}
+
+interface ItemSalesReport {
+  summary: ItemSalesReportSummary;
+  rows: ItemSalesReportRow[];
+}
+
+interface CustomerSalesReportRow {
+  customerId: number | null;
+  customerName: string;
+  billCount: number;
+  quantitySold: number;
+  quantityReturned: number;
+  netQuantity: number;
+  grossAmount: number;
+  returnedAmount: number;
+  netAmount: number;
+  netProfit: number;
+  balanceAmount: number;
+}
+
+interface CustomerSalesReport {
+  summary: SalesReportSummary;
+  rows: CustomerSalesReportRow[];
+}
+
+interface ItemPurchaseReportRow {
+  productId: number;
+  productName: string;
+  sku: string;
+  quantityPurchased: number;
+  quantityReturned: number;
+  netQuantity: number;
+  avgRate: number;
+  grossAmount: number;
+  netAmount: number;
+}
+
+interface ItemPurchaseReportSummary {
+  quantityPurchased: number;
+  quantityReturned: number;
+  netQuantity: number;
+  grossAmount: number;
+  netAmount: number;
+}
+
+interface ItemPurchaseReport {
+  summary: ItemPurchaseReportSummary;
+  rows: ItemPurchaseReportRow[];
+}
+
+interface SupplierPurchaseReportRow {
+  supplierId: number;
+  supplierName: string;
+  billCount: number;
+  quantityPurchased: number;
+  quantityReturned: number;
+  netQuantity: number;
+  grossAmount: number;
+  returnedAmount: number;
+  netAmount: number;
+  balanceAmount: number;
+}
+
+interface SupplierPurchaseReport {
+  summary: PurchaseReportSummary;
+  rows: SupplierPurchaseReportRow[];
+}
+
 interface NamedOption {
   id: number;
   name: string;
 }
+
+type SalesView = 'invoice' | 'item' | 'customer';
+type PurchaseView = 'invoice' | 'item' | 'supplier';
+type ExpenseView = 'detail' | 'category';
 
 @Component({
   selector: 'app-reports-hub',
@@ -105,7 +203,7 @@ interface NamedOption {
   standalone: false
 })
 export class ReportsHubComponent implements OnInit, OnDestroy {
-  activeTab: 'sales' | 'purchases' | 'stock' | 'profit' | 'expenses' = 'sales';
+  activeTab: 'sales' | 'purchases' | 'stock' | 'profit' | 'expenses' | 'item-sales' = 'sales';
   loading = false;
   fromDate = '';
   toDate = '';
@@ -113,6 +211,13 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   productId: number | null = null;
   products: NamedOption[] = [];
   hideFullyReturned = true;
+  salesView: SalesView = 'invoice';
+  purchaseView: PurchaseView = 'invoice';
+  expenseView: ExpenseView = 'detail';
+  customerId: number | null = null;
+  supplierId: number | null = null;
+  customers: NamedOption[] = [];
+  suppliers: NamedOption[] = [];
   /** Stock tab: show all products, or only low stock. */
   stockView: 'all' | 'low' = 'low';
   /** When stockView=low: stock ≤ this value (ignored if useMinLevel). */
@@ -134,10 +239,31 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     { value: 'all', label: 'All products' }
   ];
 
+  readonly salesViewOptions: SearchableSelectOption[] = [
+    { value: 'invoice', label: 'Invoice-wise' },
+    { value: 'item', label: 'Item-wise' },
+    { value: 'customer', label: 'Customer-wise' }
+  ];
+
+  readonly purchaseViewOptions: SearchableSelectOption[] = [
+    { value: 'invoice', label: 'Invoice-wise' },
+    { value: 'item', label: 'Item-wise' },
+    { value: 'supplier', label: 'Supplier-wise' }
+  ];
+
+  readonly expenseViewOptions: SearchableSelectOption[] = [
+    { value: 'detail', label: 'Expense-wise' },
+    { value: 'category', label: 'Category-wise' }
+  ];
+
   salesReport: SalesReport | null = null;
   purchaseReport: PurchaseReport | null = null;
   stockRows: StockReportRow[] = [];
   expenseRows: ExpenseReportRow[] = [];
+  itemSalesReport: ItemSalesReport | null = null;
+  customerSalesReport: CustomerSalesReport | null = null;
+  itemPurchaseReport: ItemPurchaseReport | null = null;
+  supplierPurchaseReport: SupplierPurchaseReport | null = null;
   profit: ProfitReport | null = null;
   exportMessage = '';
   exporting = false;
@@ -151,20 +277,31 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     return mapNamedOptions(this.products);
   }
 
+  get customerSelectOptions(): SearchableSelectOption[] {
+    return mapNamedOptions(this.customers);
+  }
+
+  get supplierSelectOptions(): SearchableSelectOption[] {
+    return mapNamedOptions(this.suppliers);
+  }
+
   constructor(
     private api: ApiService,
     private route: ActivatedRoute,
-    private exportPrint: ExportPrintService
+    private exportPrint: ExportPrintService,
+    private lookupsService: LookupsService
   ) {}
 
   ngOnInit(): void {
     const reportType = this.route.snapshot.data['reportType'];
-    if (reportType === 'sales' || reportType === 'purchases' || reportType === 'stock' || reportType === 'profit' || reportType === 'expenses') {
-      this.activeTab = reportType;
+    if (reportType === 'sales' || reportType === 'purchases' || reportType === 'stock' || reportType === 'profit' || reportType === 'expenses' || reportType === 'item-sales') {
+      this.activeTab = reportType === 'item-sales' ? 'sales' : reportType;
     }
+    if (reportType === 'item-sales') this.salesView = 'item';
 
-    this.setDateRange('month');
+    this.setDateRange();
     this.applyRouteFilters();
+    this.loadLookups();
     this.loadProducts();
     this.bindProductSearch();
     this.bindSalesReload();
@@ -174,6 +311,18 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
 
   private applyRouteFilters(): void {
     const params = this.route.snapshot.queryParams;
+    const view = typeof params['view'] === 'string' ? params['view'] : '';
+
+    if (this.activeTab === 'sales' && (view === 'invoice' || view === 'item' || view === 'customer')) {
+      this.salesView = view;
+    }
+    if (this.activeTab === 'purchases' && (view === 'invoice' || view === 'item' || view === 'supplier')) {
+      this.purchaseView = view;
+    }
+    if (this.activeTab === 'expenses' && (view === 'detail' || view === 'category')) {
+      this.expenseView = view;
+    }
+
     if (this.activeTab !== 'stock') return;
 
     this.stockView = 'low';
@@ -213,28 +362,40 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   get activeReportTitle(): string {
     switch (this.activeTab) {
       case 'sales':
-        return 'Sales Report';
+        if (this.salesView === 'item') return 'Sales Report · Item-wise';
+        if (this.salesView === 'customer') return 'Sales Report · Customer-wise';
+        return 'Sales Report · Invoice-wise';
       case 'purchases':
-        return 'Purchase Report';
+        if (this.purchaseView === 'item') return 'Purchase Report · Item-wise';
+        if (this.purchaseView === 'supplier') return 'Purchase Report · Supplier-wise';
+        return 'Purchase Report · Invoice-wise';
       case 'stock':
         return this.stockView === 'low' ? 'Low Stock Report' : 'Stock Report';
       case 'profit':
         return 'Profit Report';
       case 'expenses':
-        return 'Expense Report';
+        return this.expenseView === 'category' ? 'Expense Report · Category-wise' : 'Expense Report';
+      case 'item-sales':
+        return 'Sales Report · Item-wise';
     }
   }
 
   get activeRecordCount(): number {
     switch (this.activeTab) {
       case 'sales':
+        if (this.salesView === 'item') return this.itemSalesRows.length;
+        if (this.salesView === 'customer') return this.customerSalesRows.length;
         return this.salesRows.length;
       case 'purchases':
+        if (this.purchaseView === 'item') return this.itemPurchaseRows.length;
+        if (this.purchaseView === 'supplier') return this.supplierPurchaseRows.length;
         return this.purchaseRows.length;
       case 'stock':
         return this.stockRows.length;
       case 'expenses':
-        return this.expenseRows.length;
+        return this.expenseView === 'category' ? this.expenseCategoryRows.length : this.expenseRows.length;
+      case 'item-sales':
+        return this.itemSalesRows.length;
       case 'profit':
         return this.profit ? 1 : 0;
     }
@@ -247,11 +408,30 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
         chips.push(`Period: ${formatAppDate(this.fromDate) || '…'} – ${formatAppDate(this.toDate) || '…'}`);
       }
     }
-    if (this.activeTab === 'sales' || this.activeTab === 'purchases') {
+    if (this.activeTab === 'sales' || this.activeTab === 'purchases' || this.activeTab === 'item-sales') {
       if (this.productId) {
         const name = this.products.find(p => p.id === this.productId)?.name;
         chips.push(name ? `Item: ${name}` : 'Item filter applied');
       }
+    }
+    if (this.activeTab === 'sales' && this.customerId) {
+      const name = this.customers.find(c => c.id === this.customerId)?.name;
+      chips.push(name ? `Customer: ${name}` : 'Customer filter applied');
+    }
+    if (this.activeTab === 'purchases' && this.supplierId) {
+      const name = this.suppliers.find(s => s.id === this.supplierId)?.name;
+      chips.push(name ? `Supplier: ${name}` : 'Supplier filter applied');
+    }
+    if (this.activeTab === 'sales') {
+      chips.push(this.salesView === 'item' ? 'Item-wise' : this.salesView === 'customer' ? 'Customer-wise' : 'Invoice-wise');
+    }
+    if (this.activeTab === 'purchases') {
+      chips.push(this.purchaseView === 'item' ? 'Item-wise' : this.purchaseView === 'supplier' ? 'Supplier-wise' : 'Invoice-wise');
+    }
+    if (this.activeTab === 'expenses') {
+      chips.push(this.expenseView === 'category' ? 'Category-wise' : 'Expense-wise');
+    }
+    if (this.activeTab === 'sales' || this.activeTab === 'purchases') {
       chips.push(this.hideFullyReturned ? 'Hide fully returned' : 'Include fully returned');
     }
     if (this.activeTab === 'stock') {
@@ -282,6 +462,20 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     return this.expenseRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
   }
 
+  get expenseCategoryRows(): Array<{ categoryName: string; count: number; amount: number }> {
+    const map = new Map<string, { count: number; amount: number }>();
+    for (const row of this.expenseRows) {
+      const key = row.categoryName || 'Uncategorized';
+      const current = map.get(key) ?? { count: 0, amount: 0 };
+      current.count += 1;
+      current.amount += Number(row.amount || 0);
+      map.set(key, current);
+    }
+    return [...map.entries()]
+      .map(([categoryName, v]) => ({ categoryName, count: v.count, amount: v.amount }))
+      .sort((a, b) => b.amount - a.amount);
+  }
+
   get purchaseSummaryCards(): ReportSummaryCard[] {
     const s = this.purchaseSummary;
     if (!s) return [];
@@ -305,25 +499,12 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     this.reloadActiveReport();
   }
 
-  setDateRange(range: 'today' | 'week' | 'month'): void {
+  setDateRange(): void {
     const today = new Date();
-    const end = this.toIsoDate(today);
     const start = new Date(today);
-
-    if (range === 'week') {
-      start.setDate(start.getDate() - 6);
-    } else if (range === 'month') {
-      start.setDate(1);
-    }
-
+    start.setDate(1);
     this.fromDate = this.toIsoDate(start);
-    this.toDate = end;
-  }
-
-  applyDateRange(range: 'today' | 'week' | 'month'): void {
-    this.setDateRange(range);
-    if (this.activeTab === 'stock') return;
-    this.reloadActiveReport();
+    this.toDate = this.toIsoDate(today);
   }
 
   onHideFullyReturnedChange(): void {
@@ -344,11 +525,44 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   }
 
   reloadActiveReport(): void {
-    if (this.activeTab === 'sales') this.loadSales();
-    else if (this.activeTab === 'purchases') this.loadPurchases();
-    else if (this.activeTab === 'stock') this.loadStock();
+    if (this.activeTab === 'sales') {
+      if (this.salesView === 'item') this.loadItemSales();
+      else if (this.salesView === 'customer') this.loadCustomerSales();
+      else this.loadSales();
+    } else if (this.activeTab === 'purchases') {
+      if (this.purchaseView === 'item') this.loadItemPurchases();
+      else if (this.purchaseView === 'supplier') this.loadSupplierPurchases();
+      else this.loadPurchases();
+    } else if (this.activeTab === 'stock') this.loadStock();
     else if (this.activeTab === 'profit') this.loadProfit();
     else if (this.activeTab === 'expenses') this.loadExpenses();
+    else if (this.activeTab === 'item-sales') this.loadItemSales();
+  }
+
+  onSalesViewChange(value: unknown): void {
+    this.salesView = value === 'item' || value === 'customer' ? value : 'invoice';
+    this.reloadActiveReport();
+  }
+
+  onPurchaseViewChange(value: unknown): void {
+    this.purchaseView = value === 'item' || value === 'supplier' ? value : 'invoice';
+    this.reloadActiveReport();
+  }
+
+  onExpenseViewChange(value: unknown): void {
+    this.expenseView = value === 'category' ? 'category' : 'detail';
+  }
+
+  onCustomerSelected(value: unknown): void {
+    this.customerId = value == null || value === '' ? null : Number(value);
+    if (this.customerId !== null && Number.isNaN(this.customerId)) this.customerId = null;
+    this.reloadActiveReport();
+  }
+
+  onSupplierSelected(value: unknown): void {
+    this.supplierId = value == null || value === '' ? null : Number(value);
+    if (this.supplierId !== null && Number.isNaN(this.supplierId)) this.supplierId = null;
+    this.reloadActiveReport();
   }
 
   returnStatusLabel(status: string): string {
@@ -428,6 +642,80 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
       .subscribe({ next: res => (this.expenseRows = res.data ?? []) });
   }
 
+  get itemSalesRows(): ItemSalesReportRow[] {
+    return this.itemSalesReport?.rows ?? [];
+  }
+
+  get itemSalesSummary(): ItemSalesReportSummary | null {
+    return this.itemSalesReport?.summary ?? null;
+  }
+
+  get customerSalesRows(): CustomerSalesReportRow[] {
+    return this.customerSalesReport?.rows ?? [];
+  }
+
+  get customerSalesSummary(): SalesReportSummary | null {
+    return this.customerSalesReport?.summary ?? null;
+  }
+
+  get itemPurchaseRows(): ItemPurchaseReportRow[] {
+    return this.itemPurchaseReport?.rows ?? [];
+  }
+
+  get itemPurchaseSummary(): ItemPurchaseReportSummary | null {
+    return this.itemPurchaseReport?.summary ?? null;
+  }
+
+  get supplierPurchaseRows(): SupplierPurchaseReportRow[] {
+    return this.supplierPurchaseReport?.rows ?? [];
+  }
+
+  get supplierPurchaseSummary(): PurchaseReportSummary | null {
+    return this.supplierPurchaseReport?.summary ?? null;
+  }
+
+  get displayedSalesSummary(): SalesReportSummary | null {
+    if (this.salesView === 'customer') return this.customerSalesSummary;
+    return this.salesSummary;
+  }
+
+  get displayedPurchaseSummary(): PurchaseReportSummary | null {
+    if (this.purchaseView === 'supplier') return this.supplierPurchaseSummary;
+    return this.purchaseSummary;
+  }
+
+  loadItemSales(): void {
+    this.loading = true;
+    this.api
+      .get<ItemSalesReport>('/reports/item-sales', this.buildSalesGroupParams())
+      .pipe(finalize(() => (this.loading = false)))
+      .subscribe({ next: res => (this.itemSalesReport = res.data ?? null) });
+  }
+
+  loadCustomerSales(): void {
+    this.loading = true;
+    this.api
+      .get<CustomerSalesReport>('/reports/customer-sales', this.buildTxnReportParams())
+      .pipe(finalize(() => (this.loading = false)))
+      .subscribe({ next: res => (this.customerSalesReport = res.data ?? null) });
+  }
+
+  loadItemPurchases(): void {
+    this.loading = true;
+    this.api
+      .get<ItemPurchaseReport>('/reports/item-purchases', this.buildPurchaseGroupParams())
+      .pipe(finalize(() => (this.loading = false)))
+      .subscribe({ next: res => (this.itemPurchaseReport = res.data ?? null) });
+  }
+
+  loadSupplierPurchases(): void {
+    this.loading = true;
+    this.api
+      .get<SupplierPurchaseReport>('/reports/supplier-purchases', this.buildTxnReportParams())
+      .pipe(finalize(() => (this.loading = false)))
+      .subscribe({ next: res => (this.supplierPurchaseReport = res.data ?? null) });
+  }
+
   private bindSalesReload(): void {
     this.salesReload$
       .pipe(
@@ -471,7 +759,40 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     if (this.productId != null && this.productId > 0) {
       params['productId'] = this.productId;
     }
+    if (this.activeTab === 'sales' && this.customerId != null && this.customerId > 0) {
+      params['customerId'] = this.customerId;
+    }
+    if (this.activeTab === 'purchases' && this.supplierId != null && this.supplierId > 0) {
+      params['supplierId'] = this.supplierId;
+    }
     return params;
+  }
+
+  private buildSalesGroupParams(): Record<string, string | number | boolean | undefined> {
+    const params: Record<string, string | number | boolean | undefined> = {};
+    if (this.fromDate) params['fromDate'] = this.fromDate;
+    if (this.toDate) params['toDate'] = this.toDate;
+    if (this.productId != null && this.productId > 0) params['productId'] = this.productId;
+    if (this.customerId != null && this.customerId > 0) params['customerId'] = this.customerId;
+    return params;
+  }
+
+  private buildPurchaseGroupParams(): Record<string, string | number | boolean | undefined> {
+    const params: Record<string, string | number | boolean | undefined> = {};
+    if (this.fromDate) params['fromDate'] = this.fromDate;
+    if (this.toDate) params['toDate'] = this.toDate;
+    if (this.productId != null && this.productId > 0) params['productId'] = this.productId;
+    if (this.supplierId != null && this.supplierId > 0) params['supplierId'] = this.supplierId;
+    return params;
+  }
+
+  private loadLookups(): void {
+    this.lookupsService.getLookups().subscribe({
+      next: data => {
+        this.customers = data.customers ?? [];
+        this.suppliers = data.suppliers ?? [];
+      }
+    });
   }
 
   private loadProducts(search = ''): void {
@@ -615,14 +936,51 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
         : `${formatAppDate(this.fromDate)} – ${formatAppDate(this.toDate)}`;
 
     if (this.activeTab === 'sales') {
+      if (this.salesView === 'item') return this.buildItemSalesExport(period);
+      if (this.salesView === 'customer') {
+        return {
+          title: this.activeReportTitle,
+          subtitle: period,
+          pdfFilename: `Sales-Customer-${this.fromDate}-${this.toDate}.pdf`,
+          excelFilename: `Sales-Customer-${this.fromDate}-${this.toDate}.xlsx`,
+          summaryLines: this.displayedSalesSummary
+            ? [
+                { label: 'Gross sales', value: this.fmt(this.displayedSalesSummary.grossSales) },
+                { label: 'Net sales', value: this.fmt(this.displayedSalesSummary.netSales) },
+                { label: 'Net profit', value: this.fmt(this.displayedSalesSummary.netProfit) }
+              ]
+            : undefined,
+          columns: [
+            { header: 'Customer' },
+            { header: 'Bills', align: 'right' },
+            { header: 'Qty', align: 'right' },
+            { header: 'Gross', align: 'right' },
+            { header: 'Returned', align: 'right' },
+            { header: 'Net', align: 'right' },
+            { header: 'Profit', align: 'right' },
+            { header: 'Balance', align: 'right' }
+          ],
+          rows: this.customerSalesRows.map(r => [
+            r.customerName || 'Walk-in',
+            r.billCount,
+            this.fmt(r.netQuantity),
+            this.fmt(r.grossAmount),
+            this.fmt(r.returnedAmount),
+            this.fmt(r.netAmount),
+            this.fmt(r.netProfit),
+            this.fmt(r.balanceAmount)
+          ])
+        };
+      }
       return {
-        title: 'Sales Report',
+        title: this.activeReportTitle,
         subtitle: period,
         pdfFilename: `Sales-Report-${this.fromDate}-${this.toDate}.pdf`,
         excelFilename: `Sales-Report-${this.fromDate}-${this.toDate}.xlsx`,
         summaryLines: this.salesSummary
           ? [
               { label: 'Gross sales', value: this.fmt(this.salesSummary.grossSales) },
+              { label: 'Discount', value: this.fmt(this.salesSummary.discountTotal) },
               { label: 'Returns in period', value: this.fmt(this.salesSummary.returnsInPeriod) },
               { label: 'Net sales', value: this.fmt(this.salesSummary.netSales) },
               { label: 'Net profit', value: this.fmt(this.salesSummary.netProfit) }
@@ -650,14 +1008,78 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     }
 
     if (this.activeTab === 'purchases') {
+      if (this.purchaseView === 'item') {
+        return {
+          title: this.activeReportTitle,
+          subtitle: period,
+          pdfFilename: `Purchase-Item-${this.fromDate}-${this.toDate}.pdf`,
+          excelFilename: `Purchase-Item-${this.fromDate}-${this.toDate}.xlsx`,
+          summaryLines: this.itemPurchaseSummary
+            ? [
+                { label: 'Qty purchased', value: this.fmt(this.itemPurchaseSummary.quantityPurchased) },
+                { label: 'Net qty', value: this.fmt(this.itemPurchaseSummary.netQuantity) },
+                { label: 'Net amount', value: this.fmt(this.itemPurchaseSummary.netAmount) }
+              ]
+            : undefined,
+          columns: [
+            { header: 'Product' },
+            { header: 'Qty', align: 'right' },
+            { header: 'Rate', align: 'right' },
+            { header: 'Returned', align: 'right' },
+            { header: 'Net qty', align: 'right' },
+            { header: 'Net amount', align: 'right' }
+          ],
+          rows: this.itemPurchaseRows.map(r => [
+            r.productName,
+            this.fmt(r.quantityPurchased),
+            this.fmt(r.avgRate),
+            this.fmt(r.quantityReturned),
+            this.fmt(r.netQuantity),
+            this.fmt(r.netAmount)
+          ])
+        };
+      }
+      if (this.purchaseView === 'supplier') {
+        return {
+          title: this.activeReportTitle,
+          subtitle: period,
+          pdfFilename: `Purchase-Supplier-${this.fromDate}-${this.toDate}.pdf`,
+          excelFilename: `Purchase-Supplier-${this.fromDate}-${this.toDate}.xlsx`,
+          summaryLines: this.displayedPurchaseSummary
+            ? [
+                { label: 'Gross purchases', value: this.fmt(this.displayedPurchaseSummary.grossPurchases) },
+                { label: 'Net purchases', value: this.fmt(this.displayedPurchaseSummary.netPurchases) }
+              ]
+            : undefined,
+          columns: [
+            { header: 'Supplier' },
+            { header: 'Bills', align: 'right' },
+            { header: 'Qty', align: 'right' },
+            { header: 'Gross', align: 'right' },
+            { header: 'Returned', align: 'right' },
+            { header: 'Net', align: 'right' },
+            { header: 'Balance', align: 'right' }
+          ],
+          rows: this.supplierPurchaseRows.map(r => [
+            r.supplierName,
+            r.billCount,
+            this.fmt(r.netQuantity),
+            this.fmt(r.grossAmount),
+            this.fmt(r.returnedAmount),
+            this.fmt(r.netAmount),
+            this.fmt(r.balanceAmount)
+          ])
+        };
+      }
       return {
-        title: 'Purchase Report',
+        title: this.activeReportTitle,
         subtitle: period,
         pdfFilename: `Purchase-Report-${this.fromDate}-${this.toDate}.pdf`,
         excelFilename: `Purchase-Report-${this.fromDate}-${this.toDate}.xlsx`,
         summaryLines: this.purchaseSummary
           ? [
               { label: 'Gross purchases', value: this.fmt(this.purchaseSummary.grossPurchases) },
+              { label: 'Discount', value: this.fmt(this.purchaseSummary.discountTotal) },
               { label: 'Net purchases', value: this.fmt(this.purchaseSummary.netPurchases) }
             ]
           : undefined,
@@ -689,7 +1111,6 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
         excelFilename: 'Stock-Report.xlsx',
         columns: [
           { header: 'Product' },
-          { header: 'SKU' },
           { header: 'Category' },
           { header: 'Stock', align: 'right' },
           { header: 'Min level', align: 'right' },
@@ -698,7 +1119,6 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
         ],
         rows: this.stockRows.map(r => [
           r.productName,
-          r.sku || '—',
           r.categoryName || '—',
           this.fmt(r.currentStock),
           this.fmt(r.minimumStock ?? 0),
@@ -732,6 +1152,24 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     }
 
     if (this.activeTab === 'expenses') {
+      if (this.expenseView === 'category') {
+        return {
+          title: this.activeReportTitle,
+          subtitle: period,
+          pdfFilename: `Expense-Category-${this.fromDate}-${this.toDate}.pdf`,
+          excelFilename: `Expense-Category-${this.fromDate}-${this.toDate}.xlsx`,
+          columns: [
+            { header: 'Category' },
+            { header: 'Entries', align: 'right' },
+            { header: 'Amount', align: 'right' }
+          ],
+          rows: this.expenseCategoryRows.map(r => [
+            r.categoryName,
+            r.count,
+            this.fmt(r.amount)
+          ])
+        };
+      }
       return {
         title: 'Expense Report',
         subtitle: period,
@@ -754,7 +1192,54 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
       };
     }
 
+    if (this.activeTab === 'item-sales') {
+      return this.buildItemSalesExport(period);
+    }
+
     return null;
+  }
+
+  private buildItemSalesExport(period?: string): {
+    title: string;
+    subtitle?: string;
+    pdfFilename: string;
+    excelFilename: string;
+    columns: Array<{ header: string; align?: 'left' | 'right' | 'center' }>;
+    rows: Array<Array<string | number>>;
+    summaryLines?: Array<{ label: string; value: string }>;
+  } {
+    return {
+      title: this.activeReportTitle,
+      subtitle: period,
+      pdfFilename: `Sales-Item-${this.fromDate}-${this.toDate}.pdf`,
+      excelFilename: `Sales-Item-${this.fromDate}-${this.toDate}.xlsx`,
+      summaryLines: this.itemSalesSummary
+        ? [
+            { label: 'Qty sold', value: this.fmt(this.itemSalesSummary.quantitySold) },
+            { label: 'Net qty', value: this.fmt(this.itemSalesSummary.netQuantity) },
+            { label: 'Net amount', value: this.fmt(this.itemSalesSummary.netAmount) },
+            { label: 'Net profit', value: this.fmt(this.itemSalesSummary.netProfit) }
+          ]
+        : undefined,
+      columns: [
+        { header: 'Product' },
+        { header: 'Qty', align: 'right' },
+        { header: 'Rate', align: 'right' },
+        { header: 'Returned', align: 'right' },
+        { header: 'Net qty', align: 'right' },
+        { header: 'Amount', align: 'right' },
+        { header: 'Profit', align: 'right' }
+      ],
+      rows: this.itemSalesRows.map(r => [
+        r.productName,
+        this.fmt(r.quantitySold),
+        this.fmt(r.avgRate),
+        this.fmt(r.quantityReturned),
+        this.fmt(r.netQuantity),
+        this.fmt(r.netAmount),
+        this.fmt(r.netProfit)
+      ])
+    };
   }
 
   private fmt(value: number): string {

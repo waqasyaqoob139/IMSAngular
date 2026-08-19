@@ -8,12 +8,25 @@
   pointer-events: none;
 }
 
+.global-loader *,
+.global-loader__backdrop,
+.global-loader__card {
+  pointer-events: none !important;
+}
+
 .global-loader__backdrop {
   position: absolute;
   inset: 0;
   background: rgba(240, 244, 248, 0.72);
   backdrop-filter: blur(2px);
   animation: loader-fade-in 160ms ease-out both;
+}
+
+@media (max-width: 991.98px) {
+  .global-loader__backdrop {
+    background: rgba(240, 244, 248, 0.42);
+    backdrop-filter: none;
+  }
 }
 
 .global-loader__card {

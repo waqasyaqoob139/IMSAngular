@@ -8,6 +8,8 @@ import {
 } from '../../core/utils/date-format';
 import { finalize } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
+import { AuthService } from '../../core/services/auth.service';
+import { ClientProfileService } from '../../core/services/client-profile.service';
 import { getApiErrorMessage } from '../../core/models/api.models';
 
 interface RecentActivityStep {
@@ -103,10 +105,14 @@ export class DashboardComponent implements OnInit {
     { label: 'Reports', route: '/reports', tone: 'slate', icon: '▤' }
   ];
 
-  constructor(private api: ApiService) {}
+  constructor(
+    private api: ApiService,
+    private auth: AuthService,
+    private clientProfile: ClientProfileService
+  ) {}
 
   ngOnInit(): void {
-    this.figuresVisible = localStorage.getItem(DashboardComponent.FIGURES_VISIBLE_KEY) === 'true';
+    this.figuresVisible = localStorage.getItem(DashboardComponent.FIGURES_VISIBLE_KEY) !== 'false';
 
     this.api.get<Array<{ settingKey: string; settingValue: string }>>('/settings/app-settings').subscribe({
       next: res => {
@@ -115,7 +121,76 @@ export class DashboardComponent implements OnInit {
       }
     });
 
+    this.clientProfile.load();
     this.loadDashboard();
+  }
+
+  get isSimpleLayout(): boolean {
+    return this.clientProfile.isSimpleDashboard();
+  }
+
+  get greetingName(): string {
+    const full = this.auth.currentUser()?.fullName?.trim() || this.auth.currentUser()?.username || '';
+    const first = full.split(/\s+/)[0];
+    return first || 'there';
+  }
+
+  get greeting(): string {
+    const hour = new Date().getHours();
+    const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    return `${hello}, ${this.greetingName}`;
+  }
+
+  get showEasyProfit(): boolean {
+    return this.clientProfile.showProfit();
+  }
+
+  get easyLowStockCount(): number {
+    if (!this.lowStockAlertEnabled) return 0;
+    return this.data?.lowStockCount ?? 0;
+  }
+
+  get easyTopProducts(): Array<{ productId: number; productName: string; totalQty: number }> {
+    return this.data?.topSellingProducts.slice(0, 5) ?? [];
+  }
+
+  get cashSharePercent(): number {
+    const total = this.availableFunds;
+    if (!this.data || total <= 0) return 0;
+    return Math.min(100, Math.max(0, Math.round((this.data.cashInHand / total) * 100)));
+  }
+
+  get bankSharePercent(): number {
+    if (this.availableFunds <= 0) return 0;
+    return 100 - this.cashSharePercent;
+  }
+
+  get donutStyle(): string {
+    if (this.availableFunds <= 0) {
+      return 'conic-gradient(#d4e2ed 0deg 360deg)';
+    }
+    const cashDeg = this.cashSharePercent * 3.6;
+    return `conic-gradient(#4682b4 0deg ${cashDeg}deg, #7c9eb8 ${cashDeg}deg 360deg)`;
+  }
+
+  get mixMax(): number {
+    if (!this.data) return 1;
+    const values = [this.data.todaySales, this.data.todayPurchase];
+    if (this.showEasyProfit) values.push(Math.max(this.data.todayProfit, 0));
+    return Math.max(...values, 1);
+  }
+
+  mixBarHeight(value: number): number {
+    return Math.max(6, Math.round((Math.max(value, 0) / this.mixMax) * 100));
+  }
+
+  get outstandingMax(): number {
+    if (!this.data) return 1;
+    return Math.max(this.data.customerOutstanding, this.data.supplierOutstanding, 1);
+  }
+
+  outstandingBarWidth(value: number): number {
+    return Math.round((Math.max(value, 0) / this.outstandingMax) * 100);
   }
 
   get isViewingToday(): boolean {
@@ -211,6 +286,61 @@ export class DashboardComponent implements OnInit {
   get availableFunds(): number {
     if (!this.data) return 0;
     return this.data.cashInHand + this.data.bankBalance;
+  }
+
+  get hasTodayMovement(): boolean {
+    if (!this.data) return false;
+    return this.data.todaySales > 0 || this.data.todayPurchase > 0 || (this.showEasyProfit && this.data.todayProfit !== 0);
+  }
+
+  get todayMixHint(): string {
+    if (!this.data || !this.hasTodayMovement) {
+      return this.isViewingToday ? 'No sales or purchases yet today' : 'No sales or purchases on this date';
+    }
+    if (this.data.todaySales > this.data.todayPurchase) return 'Sales are ahead of purchases';
+    if (this.data.todayPurchase > this.data.todaySales) return 'Purchases are higher than sales';
+    return 'Sales and purchases are even';
+  }
+
+  get netPosition(): number {
+    if (!this.data) return 0;
+    return this.data.customerOutstanding - this.data.supplierOutstanding;
+  }
+
+  get netPositionLabel(): string {
+    const net = this.netPosition;
+    if (Math.abs(net) < 0.01) return 'Customer dues and supplier dues are even';
+    if (net > 0) return `After supplier dues, you are still owed ${this.displayMoneyLabel(net)}`;
+    return `Supplier dues are ${this.displayMoneyLabel(Math.abs(net))} more than customer dues`;
+  }
+
+  get stockHealthy(): boolean {
+    return !this.showOutOfStockAlert && !this.showLowStockAlert;
+  }
+
+  get stockStatusLabel(): string {
+    const out = this.data?.outOfStockCount ?? 0;
+    const low = this.easyLowStockCount;
+    if (out === 0 && low === 0) return 'All products are in stock';
+    if (out > 0 && low > 0) return `${out} finished · ${low} running low`;
+    if (out > 0) return `${out} product${out === 1 ? '' : 's'} finished`;
+    return `${low} product${low === 1 ? '' : 's'} running low`;
+  }
+
+  get profitNegative(): boolean {
+    return (this.data?.todayProfit ?? 0) < 0;
+  }
+
+  get activityCountLabel(): string {
+    const n = this.filteredActivityGroups.length;
+    if (!n) return this.isViewingToday ? 'No bills yet today' : 'No bills on this date';
+    return n === 1 ? '1 bill' : `${n} bills`;
+  }
+
+  topProductShare(qty: number): number {
+    const total = this.easyTopProducts.reduce((sum, p) => sum + (Number(p.totalQty) || 0), 0);
+    if (total <= 0) return 0;
+    return Math.round((qty / total) * 100);
   }
 
   get smartInsights(): DashboardInsight[] {
@@ -394,7 +524,9 @@ export class DashboardComponent implements OnInit {
 
     this.glanceStats = [
       { label: this.dayMetricLabel('Purchases'), value: d.todayPurchase, tone: 'teal', icon: '↓', route: '/transactions/purchases' },
-      { label: this.dayMetricLabel('Profit'), value: d.todayProfit, tone: 'emerald', icon: '↗', route: '/reports/profit' },
+      ...(this.showEasyProfit
+        ? [{ label: this.dayMetricLabel('Profit'), value: d.todayProfit, tone: 'emerald', icon: '↗', route: '/reports/profit' }]
+        : []),
       { label: 'To collect', value: d.customerOutstanding, tone: 'amber', icon: '↙', route: '/transactions/customer-payments' },
       { label: 'To pay', value: d.supplierOutstanding, tone: 'rose', icon: '↗', route: '/transactions/supplier-payments' }
     ];

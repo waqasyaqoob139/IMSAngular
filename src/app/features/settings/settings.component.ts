@@ -4,6 +4,7 @@ import { FormBuilder, Validators } from '@angular/forms';
 import { finalize } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { CompanyBrandingService } from '../../core/services/company-branding.service';
+import { ClientProfileService } from '../../core/services/client-profile.service';
 import { SaleReceiptService } from '../../core/services/sale-receipt.service';
 import { getApiErrorMessage } from '../../core/models/api.models';
 
@@ -63,6 +64,13 @@ export class SettingsComponent implements OnInit {
   changingPassword = false;
   costingMethods: Array<{ id: number; name: string }> = [];
   costingMethodLocked = false;
+  activeTab: 'company' | 'sale' | 'receipt' | 'preferences' | 'backup' | 'password' = 'company';
+
+  setTab(tab: typeof this.activeTab): void {
+    this.activeTab = tab;
+    this.message = '';
+    this.errorMessage = '';
+  }
 
   readonly yesNoOptions: SearchableSelectOption[] = [
     { value: 'true', label: 'Yes' },
@@ -83,6 +91,7 @@ export class SettingsComponent implements OnInit {
     private api: ApiService,
     private fb: FormBuilder,
     private branding: CompanyBrandingService,
+    private clientProfile: ClientProfileService,
     private saleReceipt: SaleReceiptService
   ) {
     this.companyForm = this.fb.group({
@@ -131,9 +140,56 @@ export class SettingsComponent implements OnInit {
     return this.appSettings.filter(s => s.category === 'Print');
   }
 
+  get saleSettings(): AppSetting[] {
+    return this.appSettings.filter(s =>
+      s.settingKey === 'SaleDocumentLabel'
+      || s.settingKey === 'SaleShowProfit'
+      || s.settingKey === 'SaleShowCustomerBalance'
+      || s.settingKey === 'SaleShowBottomButtons'
+      || s.settingKey === 'SaleShowSaveConfirm'
+    );
+  }
+
+  get receiptLayoutSetting(): AppSetting | undefined {
+    return this.appSettings.find(s => s.settingKey === 'ReceiptLayout');
+  }
+
+  get selectedReceiptLayout(): string {
+    return this.receiptLayoutSetting?.settingValue || 'Classic';
+  }
+
+  selectReceiptLayout(value: string): void {
+    if (!this.receiptLayoutSetting) return;
+    this.receiptLayoutSetting.settingValue = value;
+  }
+
+  get receiptPreviewShop(): string {
+    const v = this.companyForm.getRawValue();
+    return (v.tradeName || v.companyName || this.companyProfile?.tradeName || this.companyProfile?.companyName || 'Shop Name').trim();
+  }
+
+  get receiptPreviewPhone(): string {
+    return (this.companyForm.getRawValue().phone || this.companyProfile?.phone || '').trim();
+  }
+
+  get receiptPreviewFooter(): string {
+    return this.printSetting('InvoiceFooter')?.settingValue?.trim() || 'Thank you for your business!';
+  }
+
+  readonly receiptLayoutOptions: SearchableSelectOption[] = [
+    { value: 'Classic', label: 'Sales receipt' },
+    { value: 'DistributorBill', label: 'Sale bill (qty, rate, amount)' }
+  ];
+
+  readonly saleDocumentLabelOptions: SearchableSelectOption[] = [
+    { value: 'Invoice', label: 'Invoice' },
+    { value: 'Bill', label: 'Bill' }
+  ];
+
   get otherSettings(): AppSetting[] {
     return this.appSettings.filter(
       s => s.category !== 'Print'
+        && s.category !== 'Client'
         && s.settingKey !== 'CostingMethodLocked'
         && s.settingKey !== 'DatabaseBackupPath'
         && s.settingKey !== 'DatabaseBackupAutoEnabled'
@@ -193,9 +249,37 @@ export class SettingsComponent implements OnInit {
         next: res => {
           this.appSettings = res.data ?? [];
           this.ensureBackupPathSetting();
+          this.ensureDashboardLayoutSetting();
         },
         error: () => (this.errorMessage = 'Cannot load app settings.')
       });
+  }
+
+  private ensureDashboardLayoutSetting(): void {
+    if (this.appSettings.some(s => s.settingKey === 'DashboardLayout')) return;
+    this.appSettings = [
+      ...this.appSettings,
+      {
+        settingId: 0,
+        settingKey: 'DashboardLayout',
+        settingValue: 'simple',
+        category: 'Client',
+        description: 'Home dashboard: simple (easy) or full (detailed)'
+      }
+    ];
+  }
+
+  get dashboardLayoutSetting(): AppSetting | undefined {
+    return this.appSettings.find(s => s.settingKey === 'DashboardLayout');
+  }
+
+  get selectedDashboardLayout(): string {
+    return this.dashboardLayoutSetting?.settingValue === 'full' ? 'full' : 'simple';
+  }
+
+  selectDashboardLayout(value: 'simple' | 'full'): void {
+    if (!this.dashboardLayoutSetting) return;
+    this.dashboardLayoutSetting.settingValue = value;
   }
 
   private ensureBackupPathSetting(): void {
@@ -321,7 +405,10 @@ export class SettingsComponent implements OnInit {
       .put('/settings/app-settings', body)
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
-        next: () => (this.message = 'App settings saved.'),
+        next: () => {
+          this.message = 'App settings saved.';
+          this.clientProfile.load();
+        },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });
   }
@@ -331,7 +418,7 @@ export class SettingsComponent implements OnInit {
       InvoiceFooter: 'Receipt footer text',
       ThermalPrinterName: 'Thermal printer name',
       ThermalPaperWidthMm: 'Paper width (mm)',
-      AutoPrintSaleReceipt: 'Auto-print sale receipt',
+      AutoPrintSaleReceipt: 'Print receipt immediately after save (when Ask before save is off)',
       LowStockAlert: 'Low stock alerts on dashboard',
       DefaultLocationId: 'Default store location ID',
       AllowNegativeStock: 'Allow selling without stock',
@@ -339,7 +426,16 @@ export class SettingsComponent implements OnInit {
       ProductSearchMode: 'Sale/purchase product search',
       EnableProductBulkUpload: 'Product sheet uploader on Products page',
       CostingMethodLocked: 'Inventory costing locked',
-      DatabaseBackupPath: 'Portable SQL backup file path'
+      DatabaseBackupPath: 'Portable SQL backup file path',
+      ClientCode: 'Client code',
+      ReceiptLayout: 'Receipt format',
+      SaleDocumentLabel: 'Sale number label',
+      SaleShowProfit: 'Show profit',
+      SaleShowCustomerBalance: 'Show customer previous balance',
+      SaleShowBottomButtons: 'Bottom buttons (Search, Previous, Next, Print, Clear, Save, Delete Bill)',
+      SaleShowSaveConfirm: 'Ask before save (Sale / Sale & Print / Sale & Digital)',
+      EnabledReports: 'Extra reports',
+      DashboardLayout: 'Home dashboard'
     };
     return map[key] ?? key;
   }
@@ -349,11 +445,49 @@ export class SettingsComponent implements OnInit {
       || key === 'AllowNegativeStock'
       || key === 'EnableProductShortKeys'
       || key === 'EnableProductBulkUpload'
-      || key === 'AutoPrintSaleReceipt';
+      || key === 'AutoPrintSaleReceipt'
+      || key === 'SaleShowProfit'
+      || key === 'SaleShowCustomerBalance'
+      || key === 'SaleShowBottomButtons'
+      || key === 'SaleShowSaveConfirm';
   }
 
   isProductSearchModeSetting(key: string): boolean {
     return key === 'ProductSearchMode';
+  }
+
+  isReceiptLayoutSetting(key: string): boolean {
+    return key === 'ReceiptLayout';
+  }
+
+  isSaleDocumentLabelSetting(key: string): boolean {
+    return key === 'SaleDocumentLabel';
+  }
+
+  isClientCodeSetting(key: string): boolean {
+    return key === 'ClientCode';
+  }
+
+  isEnabledReportsSetting(key: string): boolean {
+    return key === 'EnabledReports';
+  }
+
+  extraReportEnabled(id: string): boolean {
+    const setting = this.appSettings.find(s => s.settingKey === 'EnabledReports');
+    const list = (setting?.settingValue || '').split(',').map(x => x.trim().toLowerCase());
+    return list.includes(id.toLowerCase());
+  }
+
+  toggleExtraReport(id: string, enabled: boolean): void {
+    const setting = this.appSettings.find(s => s.settingKey === 'EnabledReports');
+    if (!setting) return;
+    const core = ['sales', 'purchases', 'stock', 'profit', 'expenses', 'ledgers', 'cash-bank'];
+    const current = (setting.settingValue || '')
+      .split(',')
+      .map(x => x.trim())
+      .filter(Boolean);
+    const base = current.length ? current.filter(x => x.toLowerCase() !== id.toLowerCase()) : [...core];
+    setting.settingValue = enabled ? [...base, id].join(',') : base.join(',');
   }
 
   isPaperWidthSetting(key: string): boolean {
