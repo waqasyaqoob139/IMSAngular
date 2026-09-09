@@ -1,8 +1,8 @@
 import { Component, ChangeDetectorRef, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { DomSanitizer, SafeHtml, SafeResourceUrl } from '@angular/platform-browser';
 import { FormArray, FormBuilder, Validators } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
-import { finalize, switchMap, of, map, Subject, debounceTime, distinctUntilChanged, takeUntil, forkJoin, catchError } from 'rxjs';
+import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
+import { finalize, switchMap, of, map, Subject, debounceTime, distinctUntilChanged, takeUntil, forkJoin, catchError, filter } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ExportPrintService } from '../../../core/services/export-print.service';
 import { SaleReceiptService } from '../../../core/services/sale-receipt.service';
@@ -184,6 +184,11 @@ export class SalesComponent implements OnInit, OnDestroy {
   message = '';
   errorMessage = '';
   pendingCustomerName: string | null = null;
+  private _customerSelectOptions: SearchableSelectOption[] = [];
+  private _locationSelectOptions: SearchableSelectOption[] = [];
+  private _paymentMethodSelectOptions: SearchableSelectOption[] = [];
+  private lineKeySeq = 1;
+  private readonly lineKeys = new WeakMap<object, number>();
 
   form;
 
@@ -233,8 +238,29 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.bindBillSearch();
     this.refreshPausedSales();
     this.txnHold.draftsChanged$.pipe(takeUntil(this.destroy$)).subscribe(() => this.refreshPausedSales());
-    this.route.queryParams.subscribe(() => this.resolveViewFromRoute());
+    this.route.queryParams.pipe(takeUntil(this.destroy$)).subscribe(() => this.resolveViewFromRoute());
+    this.router.events
+      .pipe(
+        filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(() => this.onSalesRouteActivated());
     document.addEventListener('keydown', this.onQtyPriceArrowCapture, true);
+  }
+
+  /** Menu → Sales reuses the route; queryParams may not emit again. */
+  private onSalesRouteActivated(): void {
+    const path = this.router.url.split('?')[0];
+    if (path !== '/transactions/sales') return;
+    const params = this.route.snapshot.queryParams;
+    if (params['id'] || params['edit'] || params['view'] === 'list') return;
+    if (!this.showForm && !this.viewId && !this.editingSaleId) {
+      this.openCreateForm();
+      return;
+    }
+    if (this.showForm && !this.viewId && !this.editingSaleId) {
+      this.ensurePosFormReady();
+    }
   }
 
   get documentLabel(): string {
@@ -245,16 +271,16 @@ export class SalesComponent implements OnInit, OnDestroy {
     return this.clientProfile.showProfit();
   }
 
-  get showCustomerBalance(): boolean {
-    return this.clientProfile.showCustomerBalance();
-  }
-
   get showBottomButtons(): boolean {
     return this.clientProfile.showBottomButtons();
   }
 
   get showSaveConfirmModal(): boolean {
     return this.clientProfile.showSaveConfirm();
+  }
+
+  get showDiscountTax(): boolean {
+    return this.clientProfile.showDiscountTax();
   }
 
   get canGoPreviousBill(): boolean {
@@ -281,7 +307,7 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   private loadSelectedCustomerBalance(customerId: number | null | undefined): void {
-    if ((!this.showCustomerBalance && !this.showBottomButtons) || customerId == null || Number(customerId) <= 0) {
+    if (customerId == null || Number(customerId) <= 0) {
       this.selectedCustomerBalance = null;
       if (!this.editingSaleId) this.syncPaymentsFromMode();
       return;
@@ -556,10 +582,20 @@ export class SalesComponent implements OnInit, OnDestroy {
     } else if (params['view'] === 'list') {
       this.persistActiveDraft();
       this.showList();
-    } else if (this.showForm) {
-      return;
-    } else {
+    } else if (!this.showForm || this.viewId || this.editingSaleId) {
       this.openCreateForm();
+    } else {
+      this.ensurePosFormReady();
+    }
+  }
+
+  /** Preload customers/locations/products when the POS form opens. */
+  private ensurePosFormReady(): void {
+    if (!this.customers.length && !this.loadingLookups) {
+      this.loadLookups();
+    }
+    if (!this.products.length) {
+      this.ensureProductsLoaded();
     }
   }
 
@@ -625,15 +661,21 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   get customerSelectOptions(): SearchableSelectOption[] {
-    return mapNamedOptions(this.customers);
+    return this._customerSelectOptions;
   }
 
   get locationSelectOptions(): SearchableSelectOption[] {
-    return mapNamedOptions(this.locations);
+    return this._locationSelectOptions;
   }
 
   get paymentMethodSelectOptions(): SearchableSelectOption[] {
-    return this.paymentMethods.map(pm => ({ value: pm.id, label: pm.name }));
+    return this._paymentMethodSelectOptions;
+  }
+
+  private rebuildSelectOptions(): void {
+    this._customerSelectOptions = mapNamedOptions(this.customers);
+    this._locationSelectOptions = mapNamedOptions(this.locations);
+    this._paymentMethodSelectOptions = this.paymentMethods.map(pm => ({ value: pm.id, label: pm.name }));
   }
 
   get filledLineIndices(): number[] {
@@ -649,9 +691,18 @@ export class SalesComponent implements OnInit, OnDestroy {
       });
   }
 
-  trackByLineIndex(_index: number, lineIndex: number): number {
-    return lineIndex;
-  }
+  /** Arrow fn so Angular’s differ keeps `this`. Track the line group, not the index. */
+  trackByLineIndex = (_index: number, lineIndex: number): number => {
+    const lines = this.form?.get('lines') as FormArray | undefined;
+    const ctrl = lines?.at(lineIndex);
+    if (!ctrl) return lineIndex;
+    let key = this.lineKeys.get(ctrl);
+    if (key == null) {
+      key = this.lineKeySeq++;
+      this.lineKeys.set(ctrl, key);
+    }
+    return key;
+  };
 
   get trailingLineIndex(): number {
     const last = this.lines.length - 1;
@@ -1605,6 +1656,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     }
     this.ensureTrailingEmptyLine();
     this.refreshStockWarning();
+    this.syncPaymentsFromMode();
   }
 
   private removeLineViaKeyboard(index: number, field: string): void {
@@ -1660,7 +1712,7 @@ export class SalesComponent implements OnInit, OnDestroy {
 
     const target = this.showBottomButtons ? this.amountDue : this.grandTotal;
     if (this.showBottomButtons) {
-      if (!preserveReceived && this.receivedMatchesLastSynced()) {
+      if (!preserveReceived && (this.receivedMatchesLastSynced() || this.filledLineIndices.length === 0)) {
         this.partialPayAmount = target;
       }
       this.lastSyncedGrandTotal = target;
@@ -1668,7 +1720,13 @@ export class SalesComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.paymentMode !== 'cash' || this.grandTotal <= 0) {
+    if (this.grandTotal <= 0) {
+      if (!preserveReceived) this.partialPayAmount = 0;
+      this.lastSyncedGrandTotal = 0;
+      return;
+    }
+
+    if (this.paymentMode !== 'cash') {
       this.lastSyncedGrandTotal = this.grandTotal;
       return;
     }
@@ -1708,6 +1766,7 @@ export class SalesComponent implements OnInit, OnDestroy {
   private setProducts(items: ProductOption[]): void {
     this.products = items;
     this.rememberProducts(items);
+    this.cdr.detectChanges();
   }
 
   lineTotal(line: { quantity?: number; unitPrice?: number }): number {
@@ -1721,7 +1780,12 @@ export class SalesComponent implements OnInit, OnDestroy {
       next: res => {
         const settings = res.data ?? [];
         const loc = settings.find(s => s.settingKey === 'DefaultLocationId');
-        if (loc?.settingValue) this.defaultLocationId = Number(loc.settingValue);
+        if (loc?.settingValue) {
+          this.defaultLocationId = Number(loc.settingValue);
+          if (this.showForm && this.defaultLocationId && !this.form.get('locationId')?.value) {
+            this.form.patchValue({ locationId: this.defaultLocationId });
+          }
+        }
         const footer = settings.find(s => s.settingKey === 'InvoiceFooter');
         if (footer?.settingValue) this.invoiceFooter = footer.settingValue;
         const shortKeys = settings.find(s => s.settingKey === 'EnableProductShortKeys');
@@ -1748,7 +1812,8 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.api
       .get<PaginatedList<Record<string, unknown>>>('/products', {
         pageSize: ListPagination.masterLookupPageSize,
-        pageNumber: 1
+        pageNumber: 1,
+        hasShortKey: true
       })
       .subscribe({
         next: res => {
@@ -2220,9 +2285,11 @@ export class SalesComponent implements OnInit, OnDestroy {
             .map(pm => ({ id: pm.id, name: pm.name, isCash: pm.isCash, isCredit: pm.isCredit }));
 
           const defaultLoc = this.defaultLocationId ?? (this.locations.length === 1 ? this.locations[0].id : null);
-          if (defaultLoc) {
+          if (defaultLoc && !this.form.get('locationId')?.value) {
             this.form.patchValue({ locationId: defaultLoc });
           }
+          this.rebuildSelectOptions();
+          this.cdr.detectChanges();
         },
         error: () => this.loadCustomersFallback()
       });
@@ -2236,6 +2303,8 @@ export class SalesComponent implements OnInit, OnDestroy {
       .subscribe({
         next: res => {
           this.customers = (res.data?.items ?? []).map(c => ({ id: c.customerId, name: c.customerName }));
+          this.rebuildSelectOptions();
+          this.cdr.detectChanges();
         }
       });
   }
@@ -2273,11 +2342,11 @@ export class SalesComponent implements OnInit, OnDestroy {
     const draft = this.txnHold.getActiveDraft<SaleHoldFormValue>('sale');
     if (draft) {
       this.applyDraft(draft);
-      this.ensureSaleNavList();
-      return;
+    } else {
+      this.resetCreateForm();
     }
-    this.resetCreateForm();
     this.ensureSaleNavList();
+    this.ensurePosFormReady();
   }
 
   private resetCreateForm(successMessage = ''): void {
@@ -2756,7 +2825,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     }
     if (!this.validateForSave()) return;
     if (!this.showSaveConfirmModal) {
-      this.performSave(this.autoPrintSaleReceipt ? 'print' : 'none');
+      this.performSave('print');
       return;
     }
     this.showSaveConfirm = true;
@@ -3033,6 +3102,7 @@ export class SalesComponent implements OnInit, OnDestroy {
             this.customers = [...this.customers, { id: customerId, name: pendingName }].sort((a, b) =>
               a.name.localeCompare(b.name)
             );
+            this.rebuildSelectOptions();
             this.pendingCustomerName = null;
           }
 

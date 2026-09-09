@@ -15,7 +15,7 @@
     <button type="button" class="settings-tab" [class.active]="activeTab === 'password'" (click)="setTab('password')">Password</button>
   </div>
 
-  <div *ngIf="loading" class="loading-row">Loading settings...</div>
+  <div *ngIf="loading" [appBusy]="true"></div>
 
   <div class="settings-stack" *ngIf="!loading">
     <!-- Company -->
@@ -79,7 +79,7 @@
     <div class="settings-card" *ngIf="activeTab === 'sale'" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveAppSettings()">
       <div class="settings-card__head">Sale page</div>
       <div class="settings-card__body">
-        <p class="text-muted small mb-2">These options apply only to this shop’s database. Turn on <strong>Bottom buttons</strong> to show Search, Previous, Next, Print, Clear, Save and Delete Bill under the sale form, like the old Sale Book. Turn off <strong>Ask before save</strong> to save immediately; then use <strong>Auto-print sale receipt</strong> on the Receipt tab if the receipt should print at once.</p>
+        <p class="text-muted small mb-2">These options apply only to this shop’s database. Turn on <strong>Sale book layout</strong> for Amount due / Received / Change (no Cash–Credit–Partial radios) and the toolbar under the form. Turn on <strong>Show discount &amp; tax section</strong> for invoice discount and tax fields. Set <strong>Show save popup</strong> to <strong>Yes</strong> to choose Sale, Sale &amp; Print, or Sale &amp; Digital when saving. Set it to <strong>No</strong> to save and print the receipt immediately with no popup.</p>
         <div class="row g-2">
           <div class="col-md-4" *ngFor="let s of saleSettings">
             <label class="form-label">{{ settingLabel(s.settingKey) }}</label>

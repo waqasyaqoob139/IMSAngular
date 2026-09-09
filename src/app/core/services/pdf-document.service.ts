@@ -40,6 +40,8 @@ export interface PdfReceiptData {
 export interface PdfReportColumn {
   header: string;
   align?: 'left' | 'right' | 'center';
+  /** Optional cap (mm) — useful for long product names so numeric cols stay readable. */
+  maxWidth?: number;
 }
 
 export interface PdfReportOptions {
@@ -58,6 +60,8 @@ export interface PdfReportOptions {
   totalRecords?: number;
   /** Force orientation; defaults to landscape when columns > 6. */
   orientation?: 'portrait' | 'landscape';
+  /** Bold totals row appended below table body. */
+  totalsRow?: Array<string | number>;
 }
 
 type JsPdfCtor = typeof import('jspdf').jsPDF;
@@ -187,34 +191,34 @@ export class PdfDocumentService {
 
     y = Math.max(y + 5.5 + customerLines.length * 4.5 + (receipt.paymentLabel ? 5 : 0), metaY) + 6;
 
-    // Column headers drawn outside autoTable so the underline spans full width
-    // (autoTable clips cell drawings to each cell — that caused the short line).
+    const footer = (receipt.footer || 'Thank you for your business.').trim();
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    const footerLineCount = Math.min(2, doc.splitTextToSize(footer, contentW).length);
+    const footerReserve = 14 + footerLineCount * 4.2;
+    const continuationTop = 16;
+
     const colItem = contentW * 0.48;
     const colQty = contentW * 0.12;
     const colRate = contentW * 0.2;
     const colAmt = contentW * 0.2;
-    const headPad = 2.5;
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7);
-    doc.setTextColor(...this.muted);
-    doc.text('DESCRIPTION', margin, y + headPad);
-    doc.text('QTY', margin + colItem + colQty / 2, y + headPad, { align: 'center' });
-    doc.text(receipt.rateHeader || 'UNIT PRICE', margin + colItem + colQty + colRate, y + headPad, { align: 'right' });
-    doc.text('AMOUNT', right, y + headPad, { align: 'right' });
-
-    y += headPad + 3;
-    doc.setDrawColor(...this.brand);
-    doc.setLineWidth(0.55);
-    doc.line(margin, y, right, y);
-    y += 1.5;
 
     autoTable(doc, {
       startY: y,
-      margin: { left: margin, right: margin },
+      margin: { left: margin, right: margin, top: continuationTop, bottom: footerReserve },
       tableWidth: contentW,
       theme: 'plain',
-      showHead: false,
+      showHead: 'everyPage',
+      head: [['DESCRIPTION', 'QTY', receipt.rateHeader || 'UNIT PRICE', 'AMOUNT']],
+      headStyles: {
+        fillColor: [255, 255, 255],
+        textColor: this.muted,
+        fontStyle: 'bold',
+        fontSize: 7,
+        cellPadding: { top: 2.5, bottom: 3.2, left: 0.5, right: 0.5 },
+        lineWidth: 0,
+        valign: 'middle'
+      },
       styles: {
         font: 'helvetica',
         fontSize: 8.5,
@@ -244,10 +248,28 @@ export class PdfDocumentService {
         if (idx === 1) data.cell.styles.halign = 'center';
         else if (idx === 2 || idx === 3) data.cell.styles.halign = 'right';
         else data.cell.styles.halign = 'left';
+      },
+      didDrawCell: (data: import('jspdf-autotable').CellHookData) => {
+        if (data.section !== 'head' || data.column.index !== 0) return;
+        const lineY = data.cell.y + data.cell.height;
+        doc.setDrawColor(...this.brand);
+        doc.setLineWidth(0.55);
+        doc.line(margin, lineY, right, lineY);
+      },
+      didDrawPage: (data: import('jspdf-autotable').HookData) => {
+        if (data.pageNumber === 1) return;
+        this.drawReceiptContinueBanner(doc, shop, receipt.documentTitle || 'INVOICE', receipt.saleNumber, margin, right);
       }
     });
 
     y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 8;
+
+    const totalsHeight = this.estimateReceiptTotalsHeight(receipt, isFullyPaid);
+    if (y + totalsHeight > pageH - footerReserve) {
+      doc.addPage();
+      this.drawReceiptContinueBanner(doc, shop, receipt.documentTitle || 'INVOICE', receipt.saleNumber, margin, right);
+      y = continuationTop + 2;
+    }
 
     // Totals — correct invoice sequence
     const totalsW = 70;
@@ -291,22 +313,7 @@ export class PdfDocumentService {
       addTotal('Balance due', receipt.balanceAmount, { bold: true, color: this.danger });
     }
 
-    // Footer
-    const footer = (receipt.footer || 'Thank you for your business.').trim();
-    const footerY = pageH - 12;
-    doc.setDrawColor(...this.border);
-    doc.setLineWidth(0.35);
-    doc.line(margin, footerY - 4, right, footerY - 4);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...this.muted);
-    doc.text(footer, pageW / 2, footerY, { align: 'center', maxWidth: contentW });
-    doc.setFontSize(7);
-    doc.setTextColor(...this.brandMuted);
-    doc.text(`${shop}  ·  ${receipt.saleNumber}`, pageW / 2, footerY + 4.5, {
-      align: 'center',
-      maxWidth: contentW
-    });
+    this.stampSaleReceiptPages(doc, { shop, saleNumber: receipt.saleNumber, footer, margin });
 
     return doc.output('blob');
   }
@@ -340,6 +347,19 @@ export class PdfDocumentService {
     doc.text(generatedLabel, pageW - margin, 6.5, { align: 'right' });
 
     y = 18;
+    if (options.company) {
+      const contact = [options.company.address, options.company.city].filter(Boolean).join(', ');
+      const phone = options.company.phone ? `Tel: ${options.company.phone}` : '';
+      const contactLine = [contact, phone].filter(Boolean).join('   ·   ');
+      if (contactLine) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(...this.muted);
+        doc.text(contactLine, margin, y, { maxWidth: pageW - margin * 2 });
+        y += 5;
+      }
+    }
+
     doc.setTextColor(...this.ink);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(15);
@@ -378,25 +398,51 @@ export class PdfDocumentService {
 
     if (options.summaryLines?.length) {
       y += 1;
+      const cols = options.summaryLines.length >= 4 ? 2 : 1;
+      const rows = Math.ceil(options.summaryLines.length / cols);
+      const boxH = rows * 6.2 + 6;
       doc.setFillColor(...this.brandSoft);
-      const boxH = options.summaryLines.length * 5 + 4;
-      doc.roundedRect(margin, y - 3, pageW - margin * 2, boxH, 1.5, 1.5, 'F');
-      options.summaryLines.forEach(line => {
+      doc.setDrawColor(...this.brandMuted);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(margin, y - 3, pageW - margin * 2, boxH, 1.5, 1.5, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(...this.brand);
+      doc.text('SUMMARY', margin + 3, y + 1);
+
+      const colW = (pageW - margin * 2 - 6) / cols;
+      options.summaryLines.forEach((line, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const x = margin + 3 + col * colW;
+        const lineY = y + 6 + row * 6.2;
+        const isProfit = /profit/i.test(line.label);
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
+        doc.setFontSize(8.5);
         doc.setTextColor(...this.muted);
-        doc.text(line.label, margin + 3, y);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(...this.ink);
-        doc.text(line.value, pageW - margin - 3, y, { align: 'right' });
-        y += 5;
+        doc.text(line.label, x, lineY);
+        doc.setFont('helvetica', isProfit ? 'bold' : 'normal');
+        doc.setFontSize(isProfit ? 9.5 : 9);
+        doc.setTextColor(...(isProfit ? this.brandDark : this.ink));
+        doc.text(line.value, x + colW - 4, lineY, { align: 'right' });
       });
-      y += 4;
+      y += boxH + 2;
     }
 
     const contentW = pageW - margin * 2;
     const bodyRows = options.rows.map(r => r.map(c => (c === '' || c == null ? '—' : String(c))));
-    const columnStyles = this.reportColumnStyles(doc, options.columns, bodyRows, contentW);
+    const footRow = options.totalsRow?.map(c => (c === '' || c == null ? '' : String(c)));
+    const fewCols = options.columns.length <= 5;
+    const tableFontSize = fewCols ? 10 : 8;
+    const headFontSize = fewCols ? 10 : 8;
+    const cellPad = fewCols
+      ? { top: 3.2, bottom: 3.2, left: 3.2, right: 3.2 }
+      : { top: 1.8, bottom: 1.8, left: 1.6, right: 1.6 };
+    const columnStyles = this.reportColumnStyles(doc, options.columns, bodyRows, contentW, {
+      fontSize: tableFontSize,
+      headFontSize
+    });
 
     autoTable(doc, {
       startY: y,
@@ -408,27 +454,48 @@ export class PdfDocumentService {
         fillColor: this.tableHead,
         textColor: 255,
         fontStyle: 'bold',
-        fontSize: 8,
+        fontSize: headFontSize,
         valign: 'middle',
-        cellPadding: { top: 2, bottom: 2, left: 1.6, right: 1.6 }
+        overflow: 'linebreak',
+        cellPadding: fewCols
+          ? { top: 3.4, bottom: 3.4, left: 3.2, right: 3.2 }
+          : { top: 2, bottom: 2, left: 1.6, right: 1.6 }
       },
       styles: {
-        fontSize: 8,
+        fontSize: tableFontSize,
         textColor: this.ink,
-        cellPadding: { top: 1.8, bottom: 1.8, left: 1.6, right: 1.6 },
+        cellPadding: cellPad,
         overflow: 'linebreak',
         valign: 'middle',
-        minCellHeight: 6.2
+        minCellHeight: fewCols ? 8.5 : 6.2
       },
       alternateRowStyles: {
         fillColor: this.tableStripe
       },
       head: [options.columns.map(c => c.header)],
       body: bodyRows,
+      foot: footRow ? [footRow] : undefined,
+      footStyles: {
+        fillColor: this.brandSoft,
+        textColor: this.brandDark,
+        fontStyle: 'bold',
+        fontSize: tableFontSize,
+        cellPadding: cellPad
+      },
       columnStyles,
       didParseCell: data => {
         const align = options.columns[data.column.index]?.align || 'left';
         data.cell.styles.halign = align;
+        if (data.section === 'head') {
+          data.cell.styles.overflow = 'linebreak';
+          return;
+        }
+        if (data.section === 'foot') {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = this.brandSoft;
+          data.cell.styles.textColor = this.brandDark;
+          return;
+        }
         if (align === 'right' || align === 'center') {
           data.cell.styles.overflow = 'ellipsize';
         }
@@ -453,29 +520,110 @@ export class PdfDocumentService {
     return doc.output('blob');
   }
 
+  private estimateReceiptTotalsHeight(receipt: PdfReceiptData, isFullyPaid: boolean): number {
+    let lines = 1;
+    if (receipt.discountAmount > 0) lines++;
+    if (receipt.taxAmount > 0) lines++;
+    if ((receipt.additionalCharges ?? 0) > 0) lines++;
+    if (receipt.paidAmount > 0) lines++;
+    if (!isFullyPaid) lines++;
+    return 3 + lines * 5.8 + 14;
+  }
+
+  private drawReceiptContinueBanner(
+    doc: InstanceType<JsPdfCtor>,
+    shop: string,
+    title: string,
+    saleNumber: string,
+    margin: number,
+    right: number
+  ): void {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...this.brandDark);
+    doc.text(shop, margin, 10, { maxWidth: (right - margin) * 0.55 });
+    doc.setFontSize(8);
+    doc.setTextColor(...this.brand);
+    doc.text(`${title}  ${saleNumber}`, right, 10, { align: 'right' });
+  }
+
+  private stampSaleReceiptPages(
+    doc: InstanceType<JsPdfCtor>,
+    params: { shop: string; saleNumber: string; footer: string; margin: number }
+  ): void {
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const right = pageW - params.margin;
+    const contentW = pageW - params.margin * 2;
+    const pageCount = doc.getNumberOfPages();
+    const metaY = pageH - 5.5;
+    const lineHeight = 3.6;
+
+    for (let i = 1; i <= pageCount; i++) {
+      doc.setPage(i);
+
+      doc.setFillColor(...this.brand);
+      doc.rect(0, 0, pageW, 2.2, 'F');
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...this.muted);
+      const footerLines = doc.splitTextToSize(params.footer, contentW).slice(0, 2);
+      const footerTextY = metaY - 4.6 - (footerLines.length - 1) * lineHeight;
+      const lineY = footerTextY - 4;
+
+      doc.setDrawColor(...this.border);
+      doc.setLineWidth(0.35);
+      doc.line(params.margin, lineY, right, lineY);
+      doc.text(footerLines, pageW / 2, footerTextY, { align: 'center' });
+
+      doc.setFontSize(7);
+      doc.setTextColor(...this.brandMuted);
+      const meta =
+        pageCount > 1
+          ? `${params.shop}  ·  ${params.saleNumber}  ·  Page ${i} of ${pageCount}`
+          : `${params.shop}  ·  ${params.saleNumber}`;
+      doc.text(meta, pageW / 2, metaY, { align: 'center', maxWidth: contentW });
+    }
+  }
+
   private reportColumnStyles(
     doc: InstanceType<JsPdfCtor>,
     columns: PdfReportColumn[],
     rows: Array<Array<string>>,
-    contentW: number
+    contentW: number,
+    font?: { fontSize: number; headFontSize: number }
   ): Record<number, { halign: 'left' | 'right' | 'center'; cellWidth: number; overflow: 'linebreak' | 'ellipsize' }> {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    const pad = 3.4;
+    const fontSize = font?.fontSize ?? 8;
+    const headFontSize = font?.headFontSize ?? 8;
+    const pad = fontSize >= 10 ? 7 : 3.4;
     const sample = rows.slice(0, 120);
     const colCount = columns.length;
+    const fewCols = colCount <= 5;
+
+    const headerWidths = columns.map(col => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(headFontSize);
+      return doc.getTextWidth(col.header) + pad;
+    });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(fontSize);
 
     const ideal = columns.map((col, i) => {
-      const headerW = doc.getTextWidth(col.header) + pad;
+      const headerW = headerWidths[i];
       let bodyW = 0;
       for (const row of sample) {
         bodyW = Math.max(bodyW, doc.getTextWidth(String(row[i] ?? '')) + pad);
       }
       const numeric = col.align === 'right' || col.align === 'center';
+      const numCount = columns.filter(c => c.align === 'right' || c.align === 'center').length;
+      const textCap = col.maxWidth ?? (fewCols ? 90 : numCount >= 2 ? 52 : 72);
       if (numeric) {
-        return Math.min(Math.max(headerW, bodyW, 14), 36);
+        const bodyCap = fewCols ? 56 : 40;
+        return Math.max(headerW, Math.min(Math.max(bodyW, 18), bodyCap));
       }
-      return Math.min(Math.max(headerW, Math.min(bodyW, 58), 22), 72);
+      return Math.min(Math.max(headerW, Math.min(bodyW, textCap), 22), textCap);
     });
 
     const totalIdeal = ideal.reduce((sum, w) => sum + w, 0);
@@ -487,7 +635,7 @@ export class PdfDocumentService {
         .map((col, i) => ({
           i,
           flex: col.align === 'right' || col.align === 'center' ? 0.35 : 1,
-          min: col.align === 'right' || col.align === 'center' ? 14 : 18
+          min: col.align === 'right' || col.align === 'center' ? headerWidths[i] : 18
         }))
         .filter(x => widths[x.i] > x.min);
       const flexSum = flex.reduce((sum, x) => sum + x.flex, 0) || 1;
@@ -498,14 +646,22 @@ export class PdfDocumentService {
       }
       if (overflow > 0.2) {
         const share = overflow / colCount;
-        for (let i = 0; i < colCount; i++) widths[i] = Math.max(12, widths[i] - share);
+        for (let i = 0; i < colCount; i++) widths[i] = Math.max(headerWidths[i] * 0.85, widths[i] - share);
       }
     } else if (totalIdeal < contentW - 0.4) {
       const leftover = contentW - totalIdeal;
       const textIdx = columns
         .map((col, i) => (!col.align || col.align === 'left' ? i : -1))
         .filter(i => i >= 0);
-      if (textIdx.length) {
+      const numIdx = columns
+        .map((col, i) => (col.align === 'right' || col.align === 'center' ? i : -1))
+        .filter(i => i >= 0);
+      if (numIdx.length && textIdx.length) {
+        const numShare = leftover * 0.72;
+        const textShare = leftover - numShare;
+        numIdx.forEach(i => (widths[i] += numShare / numIdx.length));
+        textIdx.forEach(i => (widths[i] += textShare / textIdx.length));
+      } else if (textIdx.length) {
         const extra = leftover / textIdx.length;
         textIdx.forEach(i => (widths[i] += extra));
       } else {
@@ -518,9 +674,19 @@ export class PdfDocumentService {
       number,
       { halign: 'left' | 'right' | 'center'; cellWidth: number; overflow: 'linebreak' | 'ellipsize' }
     > = {};
-    const rounded = widths.map(w => Math.round(w * 100) / 100);
+    const rounded = widths.map((w, i) => {
+      const cap = columns[i].maxWidth;
+      return Math.round((cap ? Math.min(w, cap) : w) * 100) / 100;
+    });
     const drift = contentW - rounded.reduce((sum, w) => sum + w, 0);
-    if (colCount) rounded[colCount - 1] = Math.max(12, rounded[colCount - 1] + drift);
+    if (colCount && Math.abs(drift) > 0.05) {
+      const numIdx = columns
+        .map((col, i) => (col.align === 'right' || col.align === 'center' ? i : -1))
+        .filter(i => i >= 0);
+      const targets = numIdx.length ? numIdx : [0];
+      const share = drift / targets.length;
+      targets.forEach(i => (rounded[i] += share));
+    }
 
     columns.forEach((col, i) => {
       const align = col.align || 'left';

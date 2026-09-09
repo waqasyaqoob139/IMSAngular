@@ -1,8 +1,8 @@
 import { ChangeDetectorRef, Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { FormArray, FormBuilder, Validators } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
-import { finalize, switchMap, of, map, Subject, debounceTime, distinctUntilChanged, takeUntil, forkJoin, catchError } from 'rxjs';
+import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
+import { finalize, switchMap, of, map, Subject, debounceTime, distinctUntilChanged, takeUntil, forkJoin, catchError, filter } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { UiDialogService } from '../../../core/services/ui-dialog.service';
 import {
@@ -94,6 +94,17 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   showForm = false;
   showAdvanced = false;
   showSaveConfirm = false;
+  showBillSearch = false;
+  billSearch = '';
+  billSearchLoading = false;
+  billSearchResults: PurchaseListItem[] = [];
+  navLoading = false;
+  deleting = false;
+  selectedSupplierBalance: number | null = null;
+  /** This bill's posted remaining — subtracted from supplier balance while editing. */
+  private editOriginalBalanceAmount = 0;
+  private editOriginalSupplierId: number | null = null;
+  private readonly billSearch$ = new Subject<string>();
   showDaySummary = false;
   daySummaryLoading = false;
   daySummaryError = '';
@@ -158,6 +169,11 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   private suppressDraftPersist = false;
   pausedPurchasesList: TxnHoldDraft<PurchaseHoldFormValue>[] = [];
   private readonly productQuery$ = new Subject<string>();
+  private _supplierSelectOptions: SearchableSelectOption[] = [];
+  private _locationSelectOptions: SearchableSelectOption[] = [];
+  private _paymentMethodSelectOptions: SearchableSelectOption[] = [];
+  private lineKeySeq = 1;
+  private readonly lineKeys = new WeakMap<object, number>();
   private readonly maxDocumentBytes = 5 * 1024 * 1024;
   private readonly allowedDocumentTypes = new Set([
     'image/jpeg',
@@ -203,11 +219,116 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.loadAppSettings();
     this.loadCompanyProfile();
     this.clientProfile.load();
+    this.rebuildSelectOptions();
     this.bindProductTypeahead();
+    this.bindSupplierBalance();
+    this.bindBillSearch();
     this.refreshPausedPurchases();
     this.txnHold.draftsChanged$.pipe(takeUntil(this.destroy$)).subscribe(() => this.refreshPausedPurchases());
-    this.route.queryParams.subscribe(() => this.resolveViewFromRoute());
+    this.route.queryParams.pipe(takeUntil(this.destroy$)).subscribe(() => this.resolveViewFromRoute());
+    this.router.events
+      .pipe(
+        filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(() => this.onPurchaseRouteActivated());
     document.addEventListener('keydown', this.onQtyCostArrowCapture, true);
+  }
+
+  private onPurchaseRouteActivated(): void {
+    const path = this.router.url.split('?')[0];
+    if (path !== '/transactions/purchases') return;
+    const params = this.route.snapshot.queryParams;
+    if (params['id'] || params['edit'] || params['view'] === 'list') return;
+    if (!this.showForm && !this.viewId && !this.editingPurchaseId) {
+      this.openCreateForm();
+      return;
+    }
+    if (this.showForm && !this.viewId && !this.editingPurchaseId) {
+      this.ensureCreateFormDataLoaded();
+    }
+  }
+
+  get showBottomButtons(): boolean {
+    return this.clientProfile.showBottomButtons();
+  }
+
+  get showDiscountTax(): boolean {
+    return this.clientProfile.showDiscountTax();
+  }
+
+  get showSupplierBalance(): boolean {
+    return this.clientProfile.showCustomerBalance();
+  }
+
+  get canGoPreviousBill(): boolean {
+    if (!this.purchases.length) return true;
+    if (!this.editingPurchaseId) return this.purchases.length > 0;
+    const idx = this.purchases.findIndex(p => p.purchaseId === this.editingPurchaseId);
+    return idx < 0 || idx < this.purchases.length - 1;
+  }
+
+  get canGoNextBill(): boolean {
+    if (!this.editingPurchaseId) return false;
+    const idx = this.purchases.findIndex(p => p.purchaseId === this.editingPurchaseId);
+    return idx > 0;
+  }
+
+  get canSavePurchase(): boolean {
+    return !this.saving && this.grandTotal > 0 && this.filledLineIndices.length > 0;
+  }
+
+  get amountReceived(): number {
+    return Number(this.partialPayAmount) || 0;
+  }
+
+  get previousBalanceAmount(): number {
+    const current = Number(this.selectedSupplierBalance ?? 0);
+    if (!this.editingPurchaseId || this.editOriginalBalanceAmount <= 0) return current;
+
+    const selectedId = Number(this.form.get('supplierId')?.value ?? 0);
+    if (!this.editOriginalSupplierId || selectedId !== this.editOriginalSupplierId) return current;
+
+    return Math.max(0, Math.round((current - this.editOriginalBalanceAmount) * 100) / 100);
+  }
+
+  get amountDue(): number {
+    return Math.round((this.grandTotal + this.previousBalanceAmount) * 100) / 100;
+  }
+
+  get remainingDue(): number {
+    return Math.round(Math.max(0, this.amountDue - this.amountReceived) * 100) / 100;
+  }
+
+  get changeDue(): number {
+    if (this.showBottomButtons) return 0;
+    if (this.paymentMode !== 'cash') return 0;
+    return Math.round(Math.max(0, this.amountReceived - this.grandTotal) * 100) / 100;
+  }
+
+  private bindSupplierBalance(): void {
+    this.form.get('supplierId')?.valueChanges.pipe(takeUntil(this.destroy$)).subscribe(id => {
+      this.loadSelectedSupplierBalance(id);
+    });
+  }
+
+  private loadSelectedSupplierBalance(supplierId: number | null | undefined): void {
+    if ((!this.showSupplierBalance && !this.showBottomButtons) || supplierId == null || Number(supplierId) <= 0) {
+      this.selectedSupplierBalance = null;
+      if (!this.editingPurchaseId) this.syncPaymentsFromMode();
+      return;
+    }
+
+    this.api.get<{ currentBalance: number }>(`/suppliers/${Number(supplierId)}`).subscribe({
+      next: res => {
+        this.selectedSupplierBalance = Number(res.data?.currentBalance ?? 0);
+        if (!this.editingPurchaseId) this.syncPaymentsFromMode();
+      },
+      error: () => {
+        this.selectedSupplierBalance = null;
+        if (!this.editingPurchaseId) this.syncPaymentsFromMode();
+      }
+    });
   }
 
   private refreshPausedPurchases(): void {
@@ -219,6 +340,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.productPickerOpen = false;
     this.productBrowseOpen = false;
     this.showDaySummary = false;
+    this.showBillSearch = false;
     this.highlightedProductIndex = -1;
     this.showSaveConfirm = false;
   }
@@ -514,11 +636,19 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     } else if (params['view'] === 'list') {
       this.persistActiveDraft();
       this.showList();
-    } else if (this.showForm) {
-      return;
-    } else {
+    } else if (!this.showForm || this.viewId || this.editingPurchaseId) {
       this.openCreateForm();
+    } else {
+      this.ensureCreateFormDataLoaded();
     }
+  }
+
+  private ensureCreateFormDataLoaded(): void {
+    if (!this.suppliers.length && !this.loadingLookups) {
+      this.loadLookups();
+    }
+    this.reloadProductBrowse();
+    this.cdr.markForCheck();
   }
 
   private openViewById(purchaseId: number): void {
@@ -630,11 +760,21 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   get supplierSelectOptions(): SearchableSelectOption[] {
-    return mapNamedOptions(this.suppliers);
+    return this._supplierSelectOptions;
   }
 
   get locationSelectOptions(): SearchableSelectOption[] {
-    return mapNamedOptions(this.locations);
+    return this._locationSelectOptions;
+  }
+
+  get paymentMethodSelectOptions(): SearchableSelectOption[] {
+    return this._paymentMethodSelectOptions;
+  }
+
+  private rebuildSelectOptions(): void {
+    this._supplierSelectOptions = mapNamedOptions(this.suppliers);
+    this._locationSelectOptions = mapNamedOptions(this.locations);
+    this._paymentMethodSelectOptions = this.paymentMethods.map(pm => ({ value: pm.id, label: pm.name }));
   }
 
   get filledLineIndices(): number[] {
@@ -649,6 +789,19 @@ export class PurchasesComponent implements OnInit, OnDestroy {
         return productId > 0 || this.isTrailingEmptyRow(i);
       });
   }
+
+  /** Arrow fn so Angular’s differ keeps `this`. Track the line group, not the index. */
+  trackByLineIndex = (_index: number, lineIndex: number): number => {
+    const lines = this.form?.get('lines') as FormArray | undefined;
+    const ctrl = lines?.at(lineIndex);
+    if (!ctrl) return lineIndex;
+    let key = this.lineKeys.get(ctrl);
+    if (key == null) {
+      key = this.lineKeySeq++;
+      this.lineKeys.set(ctrl, key);
+    }
+    return key;
+  };
 
   get trailingLineIndex(): number {
     const last = this.lines.length - 1;
@@ -702,9 +855,13 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   get paymentModeLabel(): string {
+    if (this.showBottomButtons) {
+      if (this.remainingDue > 0) return `Balance due · ${this.remainingDue.toFixed(2)}`;
+      return 'Paid in full';
+    }
     if (this.paymentMode === 'cash') return 'Paid in full';
-    if (this.paymentMode === 'partial') return 'Partial payment';
-    return 'On credit (pay later)';
+    if (this.paymentMode === 'partial') return 'Partial payment — balance on credit';
+    return 'On credit — pay supplier later';
   }
 
   createLine() {
@@ -1224,7 +1381,67 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   focusSummaryPayment(): void {
+    if (this.showBottomButtons) {
+      this.focusDiscount();
+      return;
+    }
     focusTxnSelector(`[data-txn-focus="payment-${this.paymentMode}"]`);
+  }
+
+  private focusDiscount(): void {
+    focusTxnSelector('[data-txn-focus="discount"]');
+  }
+
+  private focusPaidAmount(): void {
+    focusTxnSelector('[data-txn-focus="cash-amount"]');
+  }
+
+  private shouldLeaveNumberInput(event: KeyboardEvent): boolean {
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') return true;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return false;
+    const input = event.target as HTMLInputElement;
+    if (!(input instanceof HTMLInputElement)) return true;
+    const start = input.selectionStart ?? 0;
+    const end = input.selectionEnd ?? 0;
+    const len = (input.value ?? '').length;
+    if (len === 0 || (start === 0 && end === len)) return true;
+    if (event.key === 'ArrowLeft') return start === 0 && end === 0;
+    return start === len && end === len;
+  }
+
+  onDiscountKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      this.focusPaidAmount();
+      return;
+    }
+    if (!this.shouldLeaveNumberInput(event)) return;
+    event.preventDefault();
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+      this.focusPaidAmount();
+      return;
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+      this.focusProductSearch();
+    }
+  }
+
+  onReceivedKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      this.requestSave();
+      return;
+    }
+    if (!this.shouldLeaveNumberInput(event)) return;
+    event.preventDefault();
+    if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+      this.focusDiscount();
+    }
+  }
+
+  onCashAmountEnter(event: Event): void {
+    event.preventDefault();
+    focusTxnSelector('[data-txn-focus="save"]');
   }
 
   onPaymentKeydown(event: KeyboardEvent, mode: PaymentMode): void {
@@ -1246,6 +1463,10 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     event.preventDefault();
     if (mode === 'partial') {
       focusTxnSelector('[data-txn-focus="partial-amount"]');
+      return;
+    }
+    if (mode === 'cash') {
+      focusTxnSelector('[data-txn-focus="cash-amount"]');
       return;
     }
     focusTxnSelector('[data-txn-focus="save"]');
@@ -1415,6 +1636,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   setPaymentMode(mode: PaymentMode): void {
     this.paymentMode = mode;
+    if (this.showBottomButtons) return;
     if (mode === 'credit') {
       this.partialPayAmount = 0;
       this.lastSyncedGrandTotal = -1;
@@ -1433,9 +1655,10 @@ export class PurchasesComponent implements OnInit, OnDestroy {
   }
 
   private syncPaymentModeFromReceived(): void {
-    const received = Number(this.partialPayAmount) || 0;
+    const received = this.amountReceived;
+    const target = this.showBottomButtons ? this.amountDue : this.grandTotal;
     if (received <= 0.009) this.paymentMode = 'credit';
-    else if (received + 0.009 < this.grandTotal) this.paymentMode = 'partial';
+    else if (received + 0.009 < target) this.paymentMode = 'partial';
     else this.paymentMode = 'cash';
   }
 
@@ -1445,9 +1668,20 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
   private syncPaymentsFromMode(preserveReceived = false): void {
     if (this.suppressReceivedSync) {
+      if (this.showBottomButtons) this.syncPaymentModeFromReceived();
+      return;
+    }
+
+    const target = this.showBottomButtons ? this.amountDue : this.grandTotal;
+    if (this.showBottomButtons) {
+      if (!preserveReceived && this.receivedMatchesLastSynced()) {
+        this.partialPayAmount = target;
+      }
+      this.lastSyncedGrandTotal = target;
       this.syncPaymentModeFromReceived();
       return;
     }
+
     if (this.paymentMode === 'credit') {
       this.lastSyncedGrandTotal = this.grandTotal;
       return;
@@ -1609,6 +1843,8 @@ export class PurchasesComponent implements OnInit, OnDestroy {
           if (this.locations.length === 1) {
             this.form.patchValue({ locationId: this.locations[0].id });
           }
+          this.rebuildSelectOptions();
+          this.cdr.markForCheck();
         },
         error: () => this.loadSuppliersFallback()
       });
@@ -1622,6 +1858,8 @@ export class PurchasesComponent implements OnInit, OnDestroy {
       .subscribe({
         next: res => {
           this.suppliers = (res.data?.items ?? []).map(s => ({ id: s.supplierId, name: s.supplierName }));
+          this.rebuildSelectOptions();
+          this.cdr.markForCheck();
         }
       });
   }
@@ -1689,6 +1927,9 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.message = successMessage;
     this.errorMessage = '';
     this.pendingSupplierName = null;
+    this.selectedSupplierBalance = null;
+    this.editOriginalBalanceAmount = 0;
+    this.editOriginalSupplierId = null;
     this.form.reset({
       supplierId: null,
       invoiceDate: todayIsoDate(),
@@ -1702,6 +1943,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.lines.push(this.createLine());
     this.syncPaymentsFromMode();
     this.syncAutoTax();
+    this.ensureCreateFormDataLoaded();
     setTimeout(() => this.focusSupplierField(), 0);
   }
 
@@ -1850,10 +2092,12 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.router.navigate(['/transactions/purchases'], { queryParams: { edit: this.viewId } });
   }
 
-  private openEditById(purchaseId: number): void {
+  private openEditById(purchaseId: number, stayOnForm = false): void {
     this.viewId = null;
     this.viewDetail = null;
-    this.showForm = false;
+    if (!stayOnForm) {
+      this.showForm = false;
+    }
     this.editingPurchaseId = purchaseId;
     this.editingPurchaseNumber = '';
     this.editingSupplierInvoiceNo = null;
@@ -1963,6 +2207,9 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
     const paid = Number(purchase['paidAmount'] ?? 0);
     const balance = Number(purchase['balanceAmount'] ?? 0);
+    const supplierId = Number(purchase['supplierId'] ?? 0) || null;
+    this.editOriginalBalanceAmount = Math.max(0, balance);
+    this.editOriginalSupplierId = supplierId;
     if (paid <= 0) this.paymentMode = 'credit';
     else if (balance > 0.009) this.paymentMode = 'partial';
     else this.paymentMode = 'cash';
@@ -1970,6 +2217,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
 
     this.suppressReceivedSync = false;
     this.syncPaymentsFromMode(true);
+    this.loadSelectedSupplierBalance(supplierId);
     setTimeout(() => this.focusSupplierField(), 0);
   }
 
@@ -1998,25 +2246,175 @@ export class PurchasesComponent implements OnInit, OnDestroy {
     this.openList();
   }
 
-  async clearAll(): Promise<void> {
+  async clearAll(fromToolbar = false): Promise<void> {
     if (this.saving || this.showSaveConfirm) return;
     if (
       this.filledLineIndices.length > 0 ||
       this.hasDraftContent()
     ) {
-      if (!(await this.dialogs.confirm('Clear this purchase form? All entered lines will be removed.', {
-        title: 'Clear Purchase',
-        severity: 'warning',
-        confirmLabel: 'Clear'
-      }))) return;
+      if (!(await this.dialogs.confirm(
+        fromToolbar
+          ? 'Clear this screen and start a new bill?'
+          : 'Clear this purchase form? All entered lines will be removed.',
+        {
+          title: 'Clear Purchase',
+          severity: 'warning',
+          confirmLabel: 'Clear'
+        }
+      ))) return;
     }
+    await this.resetToNewBill();
+  }
+
+  private async resetToNewBill(successMessage = 'Ready for a new bill.'): Promise<void> {
     this.txnHold.clearActiveDraft('purchase');
     this.editingPurchaseId = null;
     this.editingPurchaseNumber = '';
     this.editingSupplierInvoiceNo = null;
     this.editingHadAttachment = false;
+    this.editOriginalBalanceAmount = 0;
+    this.editOriginalSupplierId = null;
+    this.showBillSearch = false;
+    this.selectedSupplierBalance = null;
     await this.router.navigate(['/transactions/purchases'], { replaceUrl: true, queryParams: {} });
     this.resetCreateForm();
+    await this.ensurePurchaseNavList(true);
+    this.message = successMessage;
+  }
+
+  toolbarSearch(): void {
+    this.showBillSearch = true;
+    this.billSearch = '';
+    this.billSearchResults = [];
+    this.billSearch$.next('');
+    setTimeout(() => {
+      const el = document.getElementById('purchase-bill-search-input') as HTMLInputElement | null;
+      el?.focus();
+    }, 0);
+  }
+
+  closeBillSearch(): void {
+    this.showBillSearch = false;
+  }
+
+  onBillSearchInput(): void {
+    this.billSearch$.next(this.billSearch);
+  }
+
+  selectSearchedBill(item: PurchaseListItem): void {
+    this.showBillSearch = false;
+    this.openEditById(item.purchaseId, true);
+  }
+
+  private bindBillSearch(): void {
+    this.billSearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        switchMap(q => {
+          this.billSearchLoading = true;
+          return this.api
+            .get<PaginatedList<PurchaseListItem>>('/purchases', {
+              search: q?.trim() || undefined,
+              pageNumber: 1,
+              pageSize: 25
+            })
+            .pipe(
+              catchError(() => of({ data: { items: [] as PurchaseListItem[] } })),
+              finalize(() => (this.billSearchLoading = false))
+            );
+        }),
+        takeUntil(this.destroy$)
+      )
+      .subscribe({
+        next: res => (this.billSearchResults = res.data?.items ?? []),
+        error: () => (this.billSearchResults = [])
+      });
+  }
+
+  async toolbarPrevious(): Promise<void> {
+    await this.ensurePurchaseNavList();
+    if (!this.purchases.length) {
+      this.errorMessage = 'No saved bills to open.';
+      return;
+    }
+    const idx = this.editingPurchaseId ? this.purchases.findIndex(p => p.purchaseId === this.editingPurchaseId) : -1;
+    const target = idx < 0 ? 0 : idx + 1;
+    if (target >= this.purchases.length) {
+      this.message = 'This is the last bill.';
+      return;
+    }
+    if (!(await this.confirmLeavePurchaseForm())) return;
+    this.openEditById(this.purchases[target].purchaseId, true);
+  }
+
+  async toolbarNext(): Promise<void> {
+    await this.ensurePurchaseNavList();
+    if (!this.editingPurchaseId) {
+      this.message = 'Save or open a bill first.';
+      return;
+    }
+    const idx = this.purchases.findIndex(p => p.purchaseId === this.editingPurchaseId);
+    if (idx <= 0) {
+      this.message = 'This is the newest bill.';
+      return;
+    }
+    if (!(await this.confirmLeavePurchaseForm())) return;
+    this.openEditById(this.purchases[idx - 1].purchaseId, true);
+  }
+
+  toolbarPrint(): void {
+    if (this.editingPurchaseId) {
+      this.openDigitalReceiptPreview(this.editingPurchaseId, { autoPrint: true });
+      return;
+    }
+    void this.dialogs.alert('Save the purchase first, then print.', { title: 'Print' });
+  }
+
+  toolbarSave(): void {
+    this.requestSave();
+  }
+
+  async toolbarDeleteBill(): Promise<void> {
+    if (this.saving || this.navLoading || this.deleting) return;
+    if (!this.editingPurchaseId) {
+      await this.toolbarClear();
+      return;
+    }
+    void this.dialogs.alert(
+      'Purchase bills cannot be deleted from this screen. Edit the bill or use purchase return if needed.',
+      { title: 'Delete Bill', severity: 'warning' }
+    );
+  }
+
+  async toolbarClear(): Promise<void> {
+    await this.clearAll(true);
+  }
+
+  private async confirmLeavePurchaseForm(): Promise<boolean> {
+    if (this.saving || this.showSaveConfirm || this.navLoading) return false;
+    if (this.editingPurchaseId) return true;
+    if (this.filledLineIndices.length === 0 && !this.hasDraftContent()) return true;
+    return this.dialogs.confirm('Leave this purchase form? Unsaved lines will be lost.', {
+      title: 'Open another bill',
+      severity: 'warning',
+      confirmLabel: 'Leave'
+    });
+  }
+
+  private ensurePurchaseNavList(force = false): Promise<void> {
+    if (!force && this.purchases.length > 0) return Promise.resolve();
+    return new Promise(resolve => {
+      this.api
+        .get<PaginatedList<PurchaseListItem>>('/purchases', { pageNumber: 1, pageSize: 50 })
+        .subscribe({
+          next: res => {
+            this.purchases = res.data?.items ?? [];
+            resolve();
+          },
+          error: () => resolve()
+        });
+    });
   }
 
   private startNewFormAfterSave(savedMessage: string): void {
@@ -2333,6 +2731,7 @@ export class PurchasesComponent implements OnInit, OnDestroy {
             this.suppliers = [...this.suppliers, { id: supplierId, name: pendingName }].sort((a, b) =>
               a.name.localeCompare(b.name)
             );
+            this.rebuildSelectOptions();
             this.pendingSupplierName = null;
           }
 

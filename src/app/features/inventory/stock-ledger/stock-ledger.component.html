@@ -59,9 +59,7 @@
   </div>
 
   <div class="report-workspace__tableStage">
-    <div *ngIf="loading" class="loading-row">Loading...</div>
-
-    <div class="data-table-wrap report-table-wrap" *ngIf="!loading">
+    <div class="data-table-wrap report-table-wrap" [appBusy]="loading">
       <table class="data-table report-table">
         <colgroup>
           <col style="width: 9rem" />
@@ -110,7 +108,6 @@
     </div>
 
     <app-list-pagination
-      *ngIf="!loading"
       [pagination]="pagination"
       [loading]="loading"
       (pageChange)="onPageChange($event)"

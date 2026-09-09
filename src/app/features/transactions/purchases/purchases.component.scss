@@ -13,6 +13,50 @@
   }
 }
 
+.purchase-form--book {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 3.4rem);
+  min-height: 0;
+}
+
+.page-shell--purchase-book {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 3.15rem);
+  max-height: calc(100dvh - 3.15rem);
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.page-shell--purchase-book .purchase-form--book {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+.purchase-form--book .purchase-form__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 0.35rem;
+}
+
+.purchase-form--book .pos-workspace {
+  min-height: 14rem;
+}
+
+.purchase-book-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.15rem 0.75rem;
+  background: #fff;
+  border-top: 1px solid var(--ims-border);
+}
+
 .section-card {
   background: #fff;
   border: 1px solid var(--ims-border-strong);
@@ -100,6 +144,31 @@
     border-bottom: none;
     border-top: 2px solid var(--ims-border-strong);
   }
+
+  &.summary-row--field {
+    align-items: center;
+    gap: 0.5rem;
+  }
+}
+
+.summary-money {
+  width: 7.5rem;
+  text-align: right;
+}
+
+.form-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--ims-border);
+}
+
+.hint-text {
+  font-size: 0.75rem;
+  color: var(--ims-text-muted);
+  margin-top: 0.35rem;
 }
 
 .payment-options {
@@ -601,4 +670,32 @@
   min-height: min(70vh, 640px);
   height: min(70vh, 640px);
   background: #fff;
+}
+
+.sale-search-panel {
+  width: min(640px, 100%);
+}
+
+.sale-search-panel__body {
+  min-height: 12rem;
+  max-height: min(55vh, 420px);
+  overflow: auto;
+  margin-bottom: 0.75rem;
+}
+
+.sale-search-row {
+  cursor: pointer;
+}
+
+@media (max-width: 991.98px) {
+  .page-shell--purchase-book {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .purchase-form--book {
+    height: auto;
+    min-height: 0;
+  }
 }

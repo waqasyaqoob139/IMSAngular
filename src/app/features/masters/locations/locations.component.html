@@ -14,8 +14,7 @@
         <button class="btn btn-outline-secondary" (click)="onSearch()" [disabled]="loading">Search</button>
       </div>
 
-      <div *ngIf="loading" class="loading-row">Loading...</div>
-      <div class="data-table-wrap" *ngIf="!loading">
+      <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
             <tr><th>Name</th><th>Default</th><th>Status</th><th class="col-actions">Actions</th></tr>

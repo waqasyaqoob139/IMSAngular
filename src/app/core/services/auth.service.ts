@@ -22,6 +22,7 @@ import { getDefaultRouteForPermissions } from '../utils/route-access';
 export class AuthService {
   private readonly tokenKey = 'invbms_token';
   private readonly userKey = 'invbms_user';
+  private lookupsPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly currentUser = signal<LoginResponse | null>(this.loadUser());
 
@@ -34,7 +35,7 @@ export class AuthService {
       this.refreshProfile().subscribe();
     }
     if (this.isLoggedIn()) {
-      this.lookups.prefetch();
+      this.scheduleLookupsPrefetch();
     }
   }
 
@@ -44,7 +45,7 @@ export class AuthService {
         if (res.success && res.data) {
           this.persistUser(res.data);
           this.lookups.invalidate();
-          this.lookups.prefetch();
+          this.scheduleLookupsPrefetch();
         }
       })
     );
@@ -77,11 +78,21 @@ export class AuthService {
   }
 
   logout(): void {
+    if (this.lookupsPrefetchTimer) {
+      clearTimeout(this.lookupsPrefetchTimer);
+      this.lookupsPrefetchTimer = null;
+    }
     localStorage.removeItem(this.tokenKey);
     localStorage.removeItem(this.userKey);
     this.currentUser.set(null);
     this.lookups.invalidate();
     this.router.navigate(['/login']);
+  }
+
+  /** Warm dropdowns after the dashboard request so SQL Express is not hit twice at once. */
+  private scheduleLookupsPrefetch(): void {
+    if (this.lookupsPrefetchTimer) clearTimeout(this.lookupsPrefetchTimer);
+    this.lookupsPrefetchTimer = setTimeout(() => this.lookups.prefetch(), 2000);
   }
 
   getToken(): string | null {

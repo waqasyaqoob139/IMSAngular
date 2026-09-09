@@ -11,7 +11,7 @@
       <button class="btn btn-primary" (click)="openCreate()" [disabled]="loading">+ Add Employee</button>
     </div>
 
-    <div class="hr-stats" *ngIf="!loading && items.length > 0">
+    <div class="hr-stats" *ngIf="items.length > 0">
       <div class="hr-stat-card hr-stat-card--accent">
         <span class="label">Active</span>
         <span class="value">{{ activeCount }}</span>
@@ -33,15 +33,14 @@
         <button class="btn btn-outline-secondary" (click)="onSearch()" [disabled]="loading">Search</button>
       </div>
 
-      <div *ngIf="loading" class="loading-row">Loading...</div>
-
+      <div [appBusy]="loading">
       <div class="hr-empty" *ngIf="!loading && items.length === 0">
         <h6>No employees yet</h6>
         <p>Add your first employee to start running payroll.</p>
         <button class="btn btn-primary" (click)="openCreate()">+ Add Employee</button>
       </div>
 
-      <div class="data-table-wrap" *ngIf="!loading && items.length > 0">
+      <div class="data-table-wrap" *ngIf="items.length > 0">
         <table class="data-table">
           <thead>
             <tr>
@@ -86,6 +85,7 @@
           (pageChange)="onPageChange($event)"
           (pageSizeChange)="onPageSizeChange($event)">
         </app-list-pagination>
+      </div>
       </div>
     </div>
   </ng-container>

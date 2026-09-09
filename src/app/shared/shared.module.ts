@@ -5,6 +5,7 @@ import { AppDatePipe } from './pipes/app-date.pipe';
 import { DisplayEmptyPipe } from './pipes/display-empty.pipe';
 import { SaveShortcutDirective } from './directives/save-shortcut.directive';
 import { PageNewShortcutDirective } from './directives/page-new-shortcut.directive';
+import { BusyDirective } from './directives/busy.directive';
 import { SearchableSelectComponent } from './components/searchable-select/searchable-select.component';
 import { ListPaginationComponent } from './components/list-pagination/list-pagination.component';
 import { MaskedProfitComponent } from './components/masked-profit/masked-profit.component';
@@ -25,6 +26,7 @@ import { ReportStatusBadgeComponent } from './components/report-status-badge/rep
     DisplayEmptyPipe,
     SaveShortcutDirective,
     PageNewShortcutDirective,
+    BusyDirective,
     SearchableSelectComponent,
     ListPaginationComponent,
     MaskedProfitComponent,
@@ -44,6 +46,7 @@ import { ReportStatusBadgeComponent } from './components/report-status-badge/rep
     DisplayEmptyPipe,
     SaveShortcutDirective,
     PageNewShortcutDirective,
+    BusyDirective,
     SearchableSelectComponent,
     ListPaginationComponent,
     MaskedProfitComponent,

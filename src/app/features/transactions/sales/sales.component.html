@@ -19,9 +19,7 @@
         </div>
       </div>
 
-      <div *ngIf="loading" class="loading-row">Loading sales...</div>
-
-      <div class="data-table-wrap" *ngIf="!loading">
+      <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
             <tr>
@@ -226,7 +224,7 @@
                     [allowCreate]="true" [pendingText]="pendingCustomerName"
                     (pendingTextChange)="pendingCustomerName = $event"
                     (openChange)="onHeaderSelectOpenChange($event)"
-                    [disabled]="loadingLookups"                     (keydown.enter)="onQuickFieldEnter($event, 'customer')" />
+                    (keydown.enter)="onQuickFieldEnter($event, 'customer')" />
                 </div>
                 <div class="col-6 col-md-2 col-lg-2">
                   <label class="form-label">Sale Date <span class="text-danger">*</span></label>
@@ -239,7 +237,7 @@
                     [items]="locationSelectOptions" [nullable]="true" nullLabel="Default location"
                     placeholder="Default location"
                     (openChange)="onHeaderSelectOpenChange($event)"
-                    [disabled]="loadingLookups" (keydown.enter)="onQuickFieldEnter($event, 'location')" />
+                    (keydown.enter)="onQuickFieldEnter($event, 'location')" />
                 </div>
                 <div class="col-6 col-md-4 col-lg-4">
                   <label class="form-label">Notes</label>
@@ -393,10 +391,7 @@
             </div>
           </div>
 
-          <button type="button" class="advanced-toggle" (click)="showAdvanced = !showAdvanced">
-            {{ showAdvanced ? '▾ Hide' : '▸ Show' }} discount &amp; tax
-          </button>
-          <div class="section-card" *ngIf="showAdvanced">
+          <div class="section-card" *ngIf="showDiscountTax">
             <div class="section-card__body">
               <div class="row g-2">
                 <div class="col-md-6">
@@ -429,7 +424,7 @@
                 <span>Previous balance</span>
                 <span>{{ previousBalanceAmount | number:'1.2-2' }}</span>
               </div>
-              <div class="summary-row summary-row--field">
+              <div class="summary-row summary-row--field" *ngIf="!showDiscountTax">
                 <label class="form-label mb-0" for="sale-discount">Discount</label>
                 <input id="sale-discount" type="number" class="form-control form-control-sm summary-money"
                   formControlName="discountAmount" step="0.01" min="0"
@@ -465,7 +460,7 @@
               <p class="hint-text mb-0" *ngIf="amountDue > 0 && changeGiven <= 0 && remainingDue <= 0">Settled</p>
             </ng-container>
             <ng-template #classicSummary>
-            <div class="summary-row" *ngIf="showCustomerBalance">
+            <div class="summary-row">
               <span>Previous balance</span>
               <span>{{ previousBalanceAmount | number:'1.2-2' }}</span>
             </div>

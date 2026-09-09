@@ -9,11 +9,13 @@
             {{ fromDate | appDate }} – {{ toDate | appDate }}
           </ng-container>
           <ng-container *ngIf="activeTab === 'stock'">
+            As of {{ stockAsOfDate | appDate }}
+            <span class="report-workspace__subtitle-sep" aria-hidden="true">·</span>
             {{ stockView === 'low'
               ? (lowStockUseMinLevel
                 ? 'At/below min level'
                 : (lowStockMax === 0 ? 'Out of stock only' : ('Stock ≤ ' + lowStockMax)))
-              : 'All products' }}
+              : 'All items' }}
           </ng-container>
           <span class="report-workspace__subtitle-sep" aria-hidden="true">·</span>
           {{ activeRecordCount }} record{{ activeRecordCount === 1 ? '' : 's' }}
@@ -25,9 +27,12 @@
   <div *ngIf="exportMessage" class="alert alert-success py-2">{{ exportMessage }}</div>
 
   <div class="report-workspace__band">
-    <div class="report-workspace__toolbar">
+    <div class="report-workspace__toolbar" [class.report-workspace__toolbar--sales]="activeTab === 'sales'">
       <div class="report-workspace__toolbar-filters">
         <ng-container *ngIf="activeTab === 'stock'">
+          <div class="report-workspace__asof" aria-label="Report date">
+            As of <strong>{{ stockAsOfDate | appDate }}</strong>
+          </div>
           <app-searchable-select
             [ngModel]="stockView"
             [items]="stockViewOptions"
@@ -78,7 +83,7 @@
             (selectionChange)="onExpenseViewChange($event)" />
 
           <app-searchable-select
-            *ngIf="activeTab === 'sales'"
+            *ngIf="activeTab === 'sales' && salesView !== 'item'"
             [(ngModel)]="customerId"
             [items]="customerSelectOptions"
             [nullable]="true"
@@ -99,7 +104,7 @@
 
           <app-searchable-select
             *ngIf="activeTab === 'sales' || activeTab === 'purchases' || activeTab === 'item-sales'"
-            class="report-filter--wide"
+            [class.report-filter--wide]="activeTab !== 'sales' || salesView !== 'item'"
             [(ngModel)]="productId"
             [items]="productSelectOptions"
             [nullable]="true"
@@ -115,11 +120,18 @@
             Hide returned
           </label>
 
-          <button type="button" class="btn btn-primary btn-sm" (click)="reloadActiveReport()" [disabled]="loading">Refresh</button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            *ngIf="activeTab !== 'sales'"
+            (click)="reloadActiveReport()"
+            [disabled]="loading">
+            Refresh
+          </button>
         </ng-container>
       </div>
 
-      <div class="report-workspace__toolbar-kpis">
+      <div class="report-workspace__toolbar-kpis" *ngIf="!(activeTab === 'sales' && salesView === 'item')">
         <ng-container *ngIf="activeTab === 'sales' && salesView !== 'item' && displayedSalesSummary as s">
           <div class="report-kpi">
             <div class="stat-card stat-card--dense stat-card--primary"><span>Gross</span><strong>{{ s.grossSales | number:'1.2-2' }}</strong></div>
@@ -127,14 +139,6 @@
             <div class="stat-card stat-card--dense stat-card--danger"><span>Returns</span><strong>−{{ s.returnsInPeriod | number:'1.2-2' }}</strong></div>
             <div class="stat-card stat-card--dense stat-card--success"><span>Net</span><strong>{{ s.netSales | number:'1.2-2' }}</strong></div>
             <div class="stat-card stat-card--dense"><span>Profit</span><strong><app-masked-profit [value]="s.netProfit"></app-masked-profit></strong></div>
-          </div>
-        </ng-container>
-
-        <ng-container *ngIf="activeTab === 'sales' && salesView === 'item' && itemSalesSummary as itemSum">
-          <div class="report-kpi">
-            <div class="stat-card stat-card--dense stat-card--primary"><span>Qty</span><strong>{{ itemSum.netQuantity | number:'1.0-2' }}</strong></div>
-            <div class="stat-card stat-card--dense"><span>Amount</span><strong>{{ itemSum.netAmount | number:'1.2-2' }}</strong></div>
-            <div class="stat-card stat-card--dense stat-card--success"><span>Profit</span><strong><app-masked-profit [value]="itemSum.netProfit"></app-masked-profit></strong></div>
           </div>
         </ng-container>
 
@@ -158,8 +162,10 @@
         <ng-container *ngIf="activeTab === 'stock'">
           <div class="report-kpi">
             <div class="stat-card stat-card--dense stat-card--primary"><span>Items</span><strong>{{ stockRows.length }}</strong></div>
-            <div class="stat-card stat-card--dense stat-card--warning"><span>Low</span><strong>{{ stockLowCount }}</strong></div>
-            <div class="stat-card stat-card--dense stat-card--danger"><span>Out</span><strong>{{ stockOutOfStockCount }}</strong></div>
+            <div class="stat-card stat-card--dense"><span>Available</span><strong>{{ stockAvailableTotal | number:'1.0-2' }}</strong></div>
+            <div class="stat-card stat-card--dense stat-card--success"><span>Value</span><strong>{{ stockValueTotal | number:'1.2-2' }}</strong></div>
+            <div class="stat-card stat-card--dense stat-card--warning" *ngIf="stockView === 'low'"><span>Low</span><strong>{{ stockLowCount }}</strong></div>
+            <div class="stat-card stat-card--dense stat-card--danger" *ngIf="stockView === 'low'"><span>Out</span><strong>{{ stockOutOfStockCount }}</strong></div>
           </div>
         </ng-container>
 
@@ -180,6 +186,14 @@
       </div>
 
       <div class="report-workspace__toolbar-actions">
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          *ngIf="activeTab === 'sales'"
+          (click)="reloadActiveReport()"
+          [disabled]="loading">
+          Refresh
+        </button>
         <button type="button" class="btn btn-outline-secondary btn-sm" (click)="printActive()" [disabled]="loading || exporting">
           Print
         </button>
@@ -196,11 +210,9 @@
     </div>
   </div>
 
-  <div class="report-workspace__tableStage">
-    <div *ngIf="loading" class="loading-row">Loading...</div>
-
+  <div class="report-workspace__tableStage" [appBusy]="loading">
     <!-- Sales -->
-    <div *ngIf="!loading && activeTab === 'sales'">
+    <div *ngIf="activeTab === 'sales'">
       <div class="data-table-wrap report-table-wrap" *ngIf="salesView === 'invoice'">
         <table class="data-table report-table">
           <thead>
@@ -249,26 +261,29 @@
           <thead>
             <tr>
               <th class="text-start">Item</th>
-              <th class="text-end">Qty</th>
-              <th class="text-end">Rate</th>
-              <th class="text-end">Returned</th>
-              <th class="text-end">Net qty</th>
+              <th class="text-end">Quantity</th>
               <th class="text-end">Amount</th>
               <th class="text-end">Profit</th>
+              <th class="text-center">Type</th>
             </tr>
           </thead>
           <tbody>
             <tr *ngIf="itemSalesRows.length === 0" class="empty-row">
-              <td colspan="7">No item sales in range{{ customerId ? ' for the selected customer' : '' }}.</td>
+              <td colspan="5">No item sales in range{{ productId ? ' for the selected item' : '' }}.</td>
             </tr>
-            <tr *ngFor="let r of itemSalesRows">
+            <tr *ngFor="let r of itemSalesRows" [class.row-muted]="r.transactionType === 'Sale Return'">
               <td class="text-start" [title]="r.productName">{{ r.productName }}</td>
-              <td class="text-end">{{ r.quantitySold | number:'1.0-2' }}</td>
-              <td class="text-end">{{ r.avgRate | number:'1.2-2' }}</td>
-              <td class="text-end">{{ r.quantityReturned | number:'1.0-2' }}</td>
-              <td class="text-end">{{ r.netQuantity | number:'1.0-2' }}</td>
-              <td class="text-end"><strong>{{ r.netAmount | number:'1.2-2' }}</strong></td>
-              <td class="text-end"><app-masked-profit [value]="r.netProfit" [showToggle]="false"></app-masked-profit></td>
+              <td class="text-end">{{ r.quantity | number:'1.0-2' }}</td>
+              <td class="text-end"><strong>{{ r.amount | number:'1.2-2' }}</strong></td>
+              <td class="text-end" [class.text-danger]="r.profit < 0"><app-masked-profit [value]="r.profit" [showToggle]="false"></app-masked-profit></td>
+              <td class="text-center">{{ r.transactionType }}</td>
+            </tr>
+            <tr class="row-totals" *ngIf="itemSalesRows.length && itemSalesSummary as itemSum">
+              <td class="text-start">Total</td>
+              <td class="text-end">{{ itemSum.netQuantity | number:'1.0-2' }}</td>
+              <td class="text-end"><strong>{{ itemSum.netAmount | number:'1.2-2' }}</strong></td>
+              <td class="text-end"><app-masked-profit [value]="itemSum.netProfit" [showToggle]="false"></app-masked-profit></td>
+              <td></td>
             </tr>
           </tbody>
         </table>
@@ -308,7 +323,7 @@
     </div>
 
     <!-- Purchases -->
-    <div *ngIf="!loading && activeTab === 'purchases'">
+    <div *ngIf="activeTab === 'purchases'">
       <div class="data-table-wrap report-table-wrap" *ngIf="purchaseView === 'invoice'">
         <table class="data-table report-table">
           <thead>
@@ -410,44 +425,35 @@
     </div>
 
     <!-- Stock -->
-    <div *ngIf="!loading && activeTab === 'stock'">
+    <div *ngIf="activeTab === 'stock'">
       <div class="data-table-wrap report-table-wrap">
-        <table class="data-table report-table">
+        <table class="data-table report-table report-table--roomy">
           <thead>
             <tr>
-              <th class="text-start">Product</th>
-              <th class="text-start">Category</th>
-              <th class="text-end">Stock</th>
-              <th class="text-end">Min</th>
-              <th class="text-end">WAC</th>
-              <th class="text-end">Value</th>
-              <th class="text-end">Sell</th>
-              <th class="text-center">Status</th>
+              <th class="text-start">Item</th>
+              <th class="text-end">Available Stock</th>
+              <th class="text-end">Stock Rate</th>
             </tr>
           </thead>
           <tbody>
             <tr *ngIf="stockRows.length === 0" class="empty-row">
-              <td colspan="8">
+              <td colspan="3">
                 {{ stockView === 'low'
                   ? (!lowStockUseMinLevel && lowStockMax === 0 ? 'No out-of-stock items.' : 'No low-stock items for this filter.')
-                  : 'No products found.' }}
+                  : 'No items found.' }}
               </td>
             </tr>
             <tr *ngFor="let r of stockRows" [class.row-muted]="r.currentStock <= 0">
               <td class="text-start" [title]="r.productName">{{ r.productName }}</td>
-              <td class="text-start" [title]="r.categoryName || ''">{{ r.categoryName | displayEmpty }}</td>
               <td class="text-end">
                 <strong [class.text-danger]="r.currentStock > 0 && r.currentStock <= 5">{{ r.currentStock | number:'1.0-2' }}</strong>
               </td>
-              <td class="text-end">{{ r.minimumStock == null ? '—' : (r.minimumStock | number:'1.0-2') }}</td>
-              <td class="text-end">{{ r.weightedAverageCost | number:'1.2-2' }}</td>
-              <td class="text-end">{{ r.inventoryValue | number:'1.2-2' }}</td>
-              <td class="text-end">{{ r.sellingPrice | number:'1.2-2' }}</td>
-              <td class="text-center">
-                <app-report-status-badge
-                  [status]="r.currentStock <= 0 ? 'Out of stock' : (r.currentStock <= 5 ? 'Low stock' : 'In stock')"
-                  [label]="r.currentStock <= 0 ? 'Out of stock' : (r.currentStock <= 5 ? 'Low stock' : '')"></app-report-status-badge>
-              </td>
+              <td class="text-end">{{ stockRateAmount(r) | number:'1.2-2' }}</td>
+            </tr>
+            <tr class="row-totals" *ngIf="stockRows.length">
+              <td class="text-start">Total</td>
+              <td class="text-end">{{ stockAvailableTotal | number:'1.0-2' }}</td>
+              <td class="text-end">{{ stockValueTotal | number:'1.2-2' }}</td>
             </tr>
           </tbody>
         </table>
@@ -455,7 +461,7 @@
     </div>
 
     <!-- Expenses -->
-    <div *ngIf="!loading && activeTab === 'expenses'">
+    <div *ngIf="activeTab === 'expenses'">
       <div class="data-table-wrap report-table-wrap" *ngIf="expenseView === 'detail'">
         <table class="data-table report-table">
           <thead>
@@ -506,7 +512,7 @@
     </div>
 
     <!-- Profit (no table in current UI) -->
-    <div *ngIf="!loading && activeTab === 'profit'">
+    <div *ngIf="activeTab === 'profit'">
       <div class="report-workspace__tableStageInner">
         <div class="report-workspace__profitNote">
           <p class="hint-text mb-0">

@@ -17,15 +17,14 @@
         <button class="btn btn-outline-secondary" (click)="onSearch()" [disabled]="loading">Search</button>
       </div>
 
-      <div *ngIf="loading" class="loading-row">Loading...</div>
-
+      <div [appBusy]="loading">
       <div class="hr-empty" *ngIf="!loading && runs.length === 0">
         <h6>No payroll runs yet</h6>
         <p>Create a payroll run for the current month to pay your staff.</p>
         <button class="btn btn-primary" (click)="openCreate()">+ New Payroll</button>
       </div>
 
-      <div class="data-table-wrap" *ngIf="!loading && runs.length > 0">
+      <div class="data-table-wrap" *ngIf="runs.length > 0">
         <table class="data-table">
           <thead>
             <tr>
@@ -62,6 +61,7 @@
           (pageChange)="onPageChange($event)"
           (pageSizeChange)="onPageSizeChange($event)">
         </app-list-pagination>
+      </div>
       </div>
     </div>
   </ng-container>

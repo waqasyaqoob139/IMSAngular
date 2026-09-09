@@ -13,6 +13,13 @@ interface PartyOption {
   name: string;
 }
 
+interface LedgerLineItem {
+  productName: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+}
+
 interface LedgerRow {
   entryDate: string;
   reference: string;
@@ -20,6 +27,7 @@ interface LedgerRow {
   debit: number;
   credit: number;
   balance: number;
+  items?: LedgerLineItem[] | null;
 }
 
 @Component({
@@ -111,7 +119,13 @@ export class LedgersComponent implements OnInit {
     this.api
       .get<LedgerRow[]>(url, params)
       .pipe(finalize(() => (this.loading = false)))
-      .subscribe({ next: res => (this.rows = res.data ?? []) });
+      .subscribe({
+        next: res =>
+          (this.rows = (res.data ?? []).map(r => ({
+            ...r,
+            items: this.itemLines(r)
+          })))
+      });
   }
 
   onTypeChange(): void {
@@ -122,11 +136,39 @@ export class LedgersComponent implements OnInit {
     }
   }
 
+  formatQty(value: number): string {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '0';
+    return Math.abs(n - Math.round(n)) < 1e-6 ? String(Math.round(n)) : n.toFixed(2);
+  }
+
+  formatLedgerItem(item: LedgerLineItem): string {
+    const name = (item.productName || '').trim() || 'Item';
+    return `${name}  ${this.formatQty(item.quantity)} × ${Number(item.rate).toFixed(2)} = ${Number(item.amount).toFixed(2)}`;
+  }
+
+  descriptionTitle(row: LedgerRow): string {
+    const items = this.itemLines(row);
+    if (!items.length) return row.description || '';
+    return [row.description, ...items.map(i => this.formatLedgerItem(i))].filter(Boolean).join('\n');
+  }
+
+  private itemLines(row: LedgerRow): LedgerLineItem[] {
+    return (row.items ?? []).filter(i => (i.productName || '').trim() || Number(i.quantity) || Number(i.amount));
+  }
+
+  private descriptionForExport(row: LedgerRow): string {
+    const items = this.itemLines(row).map(i => this.formatLedgerItem(i));
+    if (!items.length) return row.description || '—';
+    const head = row.description?.trim() || '';
+    return head ? `${head} · ${items.join('; ')}` : items.join('; ');
+  }
+
   private buildExportRows(): Array<Array<string | number>> {
     return this.rows.map(r => [
       formatAppDate(r.entryDate),
       r.reference || '—',
-      r.description || '—',
+      this.descriptionForExport(r),
       Number(r.debit).toFixed(2),
       Number(r.credit).toFixed(2),
       Number(r.balance).toFixed(2)

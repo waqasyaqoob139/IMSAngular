@@ -88,9 +88,11 @@ export class DatePickerComponent implements ControlValueAccessor, AfterViewInit,
 
   openPicker(event: MouseEvent): void {
     event.preventDefault();
-    if (!this.disabled) {
-      this.picker?.open();
+    if (this.disabled) return;
+    if (!this.picker) {
+      this.initPicker();
     }
+    this.picker?.open();
   }
 
   handleBlur(): void {
@@ -112,6 +114,8 @@ export class DatePickerComponent implements ControlValueAccessor, AfterViewInit,
       allowInput: false,
       clickOpens: true,
       disableMobile: true,
+      appendTo: document.body,
+      static: false,
       monthSelectorType: 'dropdown',
       nextArrow: '<span aria-hidden="true">&rsaquo;</span>',
       prevArrow: '<span aria-hidden="true">&lsaquo;</span>',

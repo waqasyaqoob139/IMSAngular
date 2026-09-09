@@ -13,12 +13,11 @@
           <button class="btn btn-primary btn-sm" (click)="openCreate()">+ Record Payment</button>
         </div>
       </div>
-      <div class="dues-summary" *ngIf="!loadingDues && dues.length > 0">
+      <div class="dues-summary" *ngIf="dues.length > 0">
         <span>{{ duesPagination.totalCount }} supplier{{ duesPagination.totalCount === 1 ? '' : 's' }} with dues</span>
         <strong>{{ duesPagination.totalPages > 1 ? 'This page' : 'Total' }}: {{ duesTotal | number:'1.2-2' }}</strong>
       </div>
-      <div *ngIf="loadingDues" class="loading-row">Loading...</div>
-      <div class="data-table-wrap" *ngIf="!loadingDues">
+      <div class="data-table-wrap" [appBusy]="loadingDues">
         <table class="data-table">
           <thead>
             <tr>
@@ -64,8 +63,7 @@
           <button class="btn btn-primary btn-sm" (click)="openCreate()">+ Record Payment</button>
         </div>
       </div>
-      <div *ngIf="loading" class="loading-row">Loading...</div>
-      <div class="data-table-wrap" *ngIf="!loading">
+      <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
             <tr><th>Payment #</th><th>Date</th><th>Supplier</th><th>Amount</th><th>Method</th><th>Created By</th><th class="col-actions">Actions</th></tr>
@@ -114,15 +112,35 @@
           </div>
           <div class="proof-block" *ngIf="viewDetail['hasProofDocument']">
             <div class="proof-block__header">
-              <span class="section-label">Proof document</span>
-              <span class="text-muted small" *ngIf="viewDetail['proofFileName']">{{ viewDetail['proofFileName'] }}</span>
+              <div>
+                <span class="section-label">Proof document</span>
+                <span class="text-muted small" *ngIf="viewDetail['proofFileName']">{{ viewDetail['proofFileName'] }}</span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-primary"
+                *ngIf="viewProofSafeUrl && !loadingProof"
+                (click)="openProofViewer()">
+                View full size
+              </button>
             </div>
             <div *ngIf="loadingProof" class="loading-row">Loading proof...</div>
-            <ng-container *ngIf="!loadingProof && viewProofUrl">
-              <img *ngIf="viewProofIsImage" class="proof-preview" [src]="viewProofUrl" [alt]="viewDetail['proofFileName'] || 'Payment proof'" />
-              <a *ngIf="!viewProofIsImage" class="btn btn-sm btn-outline-primary" [href]="viewProofUrl" target="_blank" rel="noopener">
+            <ng-container *ngIf="!loadingProof && viewProofSafeUrl">
+              <button
+                *ngIf="viewProofIsImage"
+                type="button"
+                class="proof-preview-open"
+                (click)="openProofViewer()">
+                <img class="proof-preview" [src]="viewProofSafeUrl" [alt]="viewDetail['proofFileName'] || 'Payment proof'" />
+                <span class="proof-preview-open__hint">Click to view full size</span>
+              </button>
+              <button
+                *ngIf="!viewProofIsImage"
+                type="button"
+                class="btn btn-sm btn-outline-primary"
+                (click)="openProofViewer()">
                 Open document
-              </a>
+              </button>
             </ng-container>
           </div>
         </div>
@@ -243,4 +261,26 @@
       </form>
     </div>
   </ng-container>
+
+  <div class="document-viewer" *ngIf="proofViewerOpen && viewProofSafeUrl" role="dialog" aria-modal="true" aria-label="Payment proof">
+    <div class="document-viewer__backdrop" (click)="closeProofViewer()"></div>
+    <div class="document-viewer__panel">
+      <div class="document-viewer__head">
+        <strong>{{ viewDetail?.['proofFileName'] || 'Payment proof' }}</strong>
+        <button type="button" class="btn btn-sm btn-light" (click)="closeProofViewer()">Close</button>
+      </div>
+      <div class="document-viewer__body">
+        <img
+          *ngIf="viewProofIsImage"
+          class="document-viewer__image"
+          [src]="viewProofSafeUrl"
+          [alt]="viewDetail?.['proofFileName'] || 'Payment proof'" />
+        <iframe
+          *ngIf="!viewProofIsImage"
+          class="document-viewer__frame"
+          [src]="viewProofSafeUrl"
+          title="Payment proof"></iframe>
+      </div>
+    </div>
+  </div>
 </div>

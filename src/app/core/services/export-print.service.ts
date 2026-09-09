@@ -190,6 +190,7 @@ export class ExportPrintService {
     filters?: string[];
     totalRecords?: number;
     orientation?: 'portrait' | 'landscape';
+    totalsRow?: Array<string | number>;
   }): Promise<SharePdfResult | 'empty'> {
     if (!options.rows.length) return 'empty';
 
@@ -212,7 +213,8 @@ export class ExportPrintService {
       filters: options.filters,
       generatedBy: this.auth.currentUser()?.fullName ?? null,
       totalRecords: options.totalRecords ?? options.rows.length,
-      orientation: options.orientation
+      orientation: options.orientation,
+      totalsRow: options.totalsRow
     });
 
     if (options.share) {

@@ -43,6 +43,7 @@ interface DashboardData {
   outOfStockCount: number;
   topSellingProducts: Array<{ productId: number; productName: string; totalQty: number }>;
   recentActivityGroups: RecentActivityGroup[];
+  lowStockAlertEnabled?: boolean;
 }
 
 interface MetricTile {
@@ -113,15 +114,6 @@ export class DashboardComponent implements OnInit {
 
   ngOnInit(): void {
     this.figuresVisible = localStorage.getItem(DashboardComponent.FIGURES_VISIBLE_KEY) !== 'false';
-
-    this.api.get<Array<{ settingKey: string; settingValue: string }>>('/settings/app-settings').subscribe({
-      next: res => {
-        const setting = (res.data ?? []).find(s => s.settingKey === 'LowStockAlert');
-        this.lowStockAlertEnabled = setting?.settingValue?.toLowerCase() !== 'false';
-      }
-    });
-
-    this.clientProfile.load();
     this.loadDashboard();
   }
 
@@ -257,6 +249,9 @@ export class DashboardComponent implements OnInit {
       .subscribe({
         next: res => {
           this.data = res.data ?? null;
+          if (res.data && typeof res.data.lowStockAlertEnabled === 'boolean') {
+            this.lowStockAlertEnabled = res.data.lowStockAlertEnabled;
+          }
           this.buildMetricZones();
         },
         error: err =>

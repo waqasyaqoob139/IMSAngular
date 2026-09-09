@@ -13,12 +13,11 @@
           <button class="btn btn-primary btn-sm" (click)="openCreate()">+ Record Payment</button>
         </div>
       </div>
-      <div class="dues-summary" *ngIf="!loadingDues && dues.length > 0">
+      <div class="dues-summary" *ngIf="dues.length > 0">
         <span>{{ duesPagination.totalCount }} customer{{ duesPagination.totalCount === 1 ? '' : 's' }} with dues</span>
         <strong>{{ duesPagination.totalPages > 1 ? 'This page' : 'Total' }}: {{ duesTotal | number:'1.2-2' }}</strong>
       </div>
-      <div *ngIf="loadingDues" class="loading-row">Loading...</div>
-      <div class="data-table-wrap" *ngIf="!loadingDues">
+      <div class="data-table-wrap" [appBusy]="loadingDues">
         <table class="data-table">
           <thead>
             <tr>
@@ -64,8 +63,7 @@
           <button class="btn btn-primary btn-sm" (click)="openCreate()">+ Record Payment</button>
         </div>
       </div>
-      <div *ngIf="loading" class="loading-row">Loading...</div>
-      <div class="data-table-wrap" *ngIf="!loading">
+      <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
             <tr><th>Receipt #</th><th>Date</th><th>Customer</th><th>Amount</th><th>Method</th><th>Created By</th><th class="col-actions">Actions</th></tr>
@@ -111,6 +109,39 @@
             <div class="info-item"><label>Method</label><span>{{ viewDetail['paymentMethodName'] }}</span></div>
             <div class="info-item" *ngIf="viewDetail['referenceNumber']"><label>Reference</label><span>{{ viewDetail['referenceNumber'] }}</span></div>
             <div class="info-item" *ngIf="viewDetail['remarks']"><label>Remarks</label><span>{{ viewDetail['remarks'] }}</span></div>
+          </div>
+          <div class="proof-block" *ngIf="viewDetail['hasProofDocument']">
+            <div class="proof-block__header">
+              <div>
+                <span class="section-label">Proof document</span>
+                <span class="text-muted small" *ngIf="viewDetail['proofFileName']">{{ viewDetail['proofFileName'] }}</span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-primary"
+                *ngIf="viewProofSafeUrl && !loadingProof"
+                (click)="openProofViewer()">
+                View full size
+              </button>
+            </div>
+            <div *ngIf="loadingProof" class="loading-row">Loading proof...</div>
+            <ng-container *ngIf="!loadingProof && viewProofSafeUrl">
+              <button
+                *ngIf="viewProofIsImage"
+                type="button"
+                class="proof-preview-open"
+                (click)="openProofViewer()">
+                <img class="proof-preview" [src]="viewProofSafeUrl" [alt]="viewDetail['proofFileName'] || 'Payment proof'" />
+                <span class="proof-preview-open__hint">Click to view full size</span>
+              </button>
+              <button
+                *ngIf="!viewProofIsImage"
+                type="button"
+                class="btn btn-sm btn-outline-primary"
+                (click)="openProofViewer()">
+                Open document
+              </button>
+            </ng-container>
           </div>
         </div>
       </div>
@@ -204,6 +235,24 @@
             <label class="form-label">Remarks</label>
             <input class="form-control" formControlName="remarks" />
           </div>
+          <div class="col-md-12">
+            <label class="form-label">Proof document <span class="text-muted">(optional)</span></label>
+            <input
+              #proofInput
+              type="file"
+              class="form-control"
+              accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,.jpg,.jpeg,.png,.webp,.gif,.pdf"
+              (change)="onProofSelected($event)"
+              [disabled]="saving" />
+            <small class="text-muted">JPG, PNG, WEBP, GIF, or PDF — max 5 MB.</small>
+            <div class="proof-selected" *ngIf="proofFile">
+              <span>{{ proofFile.name }}</span>
+              <button type="button" class="btn btn-sm btn-outline-secondary" (click)="clearProofSelection(proofInput)" [disabled]="saving">
+                Remove
+              </button>
+            </div>
+            <img *ngIf="proofPreviewUrl" class="proof-preview proof-preview--form" [src]="proofPreviewUrl" alt="Proof preview" />
+          </div>
         </div>
         <div class="form-footer">
           <button class="btn btn-success btn-sm" type="submit" [disabled]="saving" title="Save (Ctrl+S)">{{ saving ? 'Saving...' : 'Save Payment' }}</button>
@@ -212,4 +261,26 @@
       </form>
     </div>
   </ng-container>
+
+  <div class="document-viewer" *ngIf="proofViewerOpen && viewProofSafeUrl" role="dialog" aria-modal="true" aria-label="Payment proof">
+    <div class="document-viewer__backdrop" (click)="closeProofViewer()"></div>
+    <div class="document-viewer__panel">
+      <div class="document-viewer__head">
+        <strong>{{ viewDetail?.['proofFileName'] || 'Payment proof' }}</strong>
+        <button type="button" class="btn btn-sm btn-light" (click)="closeProofViewer()">Close</button>
+      </div>
+      <div class="document-viewer__body">
+        <img
+          *ngIf="viewProofIsImage"
+          class="document-viewer__image"
+          [src]="viewProofSafeUrl"
+          [alt]="viewDetail?.['proofFileName'] || 'Payment proof'" />
+        <iframe
+          *ngIf="!viewProofIsImage"
+          class="document-viewer__frame"
+          [src]="viewProofSafeUrl"
+          title="Payment proof"></iframe>
+      </div>
+    </div>
+  </div>
 </div>

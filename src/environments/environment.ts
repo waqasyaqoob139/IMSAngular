@@ -6,5 +6,5 @@ export const environment = {
   production: false,
   apiUrl: isLocalhost
     ? 'https://localhost:7196/api'
-    : 'http://72.9.110.78:8078/api'
+    : 'http://72.9.110.78:8079/api'
 };

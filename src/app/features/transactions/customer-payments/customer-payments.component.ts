@@ -1,5 +1,6 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { FormBuilder, Validators } from '@angular/forms';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subject, finalize, takeUntil } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
@@ -57,13 +58,29 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
   message = '';
   errorMessage = '';
   form;
+  proofFile: File | null = null;
+  proofPreviewUrl: string | null = null;
+  viewProofUrl: string | null = null;
+  viewProofSafeUrl: SafeResourceUrl | null = null;
+  viewProofIsImage = false;
+  loadingProof = false;
+  proofViewerOpen = false;
   private readonly destroy$ = new Subject<void>();
+  private readonly maxProofBytes = 5 * 1024 * 1024;
+  private readonly allowedProofTypes = new Set([
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/gif',
+    'application/pdf'
+  ]);
 
   constructor(
     private api: ApiService,
     private fb: FormBuilder,
     private route: ActivatedRoute,
-    private router: Router
+    private router: Router,
+    private sanitizer: DomSanitizer
   ) {
     this.form = this.fb.group({
       customerId: [null as number | null, Validators.required],
@@ -105,6 +122,7 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
     this.viewId = id;
     this.loadingDetail = true;
     this.viewDetail = null;
+    this.clearViewProof();
     this.api
       .get<Record<string, unknown>>(`/customer-payments/${id}`)
       .pipe(finalize(() => (this.loadingDetail = false)))
@@ -113,9 +131,113 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
           this.viewDetail = res.data ?? null;
           this.correctedDate = toIsoDateForInput(String(this.viewDetail?.['paymentDate'] ?? ''));
           this.correctedAmount = Number(this.viewDetail?.['amount'] ?? 0);
+          if (this.viewDetail?.['hasProofDocument']) {
+            this.loadViewProof(id);
+          }
         },
         error: () => (this.errorMessage = 'Failed to load payment detail.')
       });
+  }
+
+  private loadViewProof(id: number): void {
+    this.loadingProof = true;
+    this.api
+      .getBlob(`/customer-payments/${id}/proof`)
+      .pipe(finalize(() => (this.loadingProof = false)))
+      .subscribe({
+        next: blob => {
+          this.clearViewProof();
+          const typed = this.typedProofBlob(blob, this.viewDetail?.['proofFileName']);
+          this.viewProofIsImage = typed.isImage;
+          this.viewProofUrl = URL.createObjectURL(typed.blob);
+          this.viewProofSafeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(this.viewProofUrl);
+        },
+        error: () => (this.errorMessage = 'Could not load proof document.')
+      });
+  }
+
+  private typedProofBlob(blob: Blob, fileName: unknown): { blob: Blob; isImage: boolean } {
+    const name = String(fileName ?? '');
+    let type = (blob.type || '').split(';')[0].trim().toLowerCase();
+    if (!type || type === 'application/octet-stream') {
+      if (/\.pdf$/i.test(name)) type = 'application/pdf';
+      else if (/\.png$/i.test(name)) type = 'image/png';
+      else if (/\.webp$/i.test(name)) type = 'image/webp';
+      else if (/\.gif$/i.test(name)) type = 'image/gif';
+      else if (/\.jpe?g$/i.test(name)) type = 'image/jpeg';
+    }
+    const typed = type && type !== blob.type ? new Blob([blob], { type }) : blob;
+    return { blob: typed, isImage: type.startsWith('image/') };
+  }
+
+  openProofViewer(): void {
+    if (!this.viewProofSafeUrl) return;
+    this.proofViewerOpen = true;
+  }
+
+  closeProofViewer(): void {
+    this.proofViewerOpen = false;
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onProofViewerEscape(event: Event): void {
+    if (!this.proofViewerOpen) return;
+    event.preventDefault();
+    this.closeProofViewer();
+  }
+
+  private clearViewProof(): void {
+    this.proofViewerOpen = false;
+    if (this.viewProofUrl) {
+      URL.revokeObjectURL(this.viewProofUrl);
+      this.viewProofUrl = null;
+    }
+    this.viewProofSafeUrl = null;
+    this.viewProofIsImage = false;
+    this.loadingProof = false;
+  }
+
+  onProofSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    this.clearProofPreview();
+    this.proofFile = null;
+
+    if (!file) return;
+
+    if (file.size > this.maxProofBytes) {
+      this.errorMessage = 'Proof document must be 5 MB or smaller.';
+      input.value = '';
+      return;
+    }
+
+    const typeOk =
+      this.allowedProofTypes.has(file.type) ||
+      /\.(jpe?g|png|webp|gif|pdf)$/i.test(file.name);
+    if (!typeOk) {
+      this.errorMessage = 'Proof must be an image (JPG, PNG, WEBP, GIF) or PDF.';
+      input.value = '';
+      return;
+    }
+
+    this.errorMessage = '';
+    this.proofFile = file;
+    if (file.type.startsWith('image/')) {
+      this.proofPreviewUrl = URL.createObjectURL(file);
+    }
+  }
+
+  clearProofSelection(input?: HTMLInputElement): void {
+    this.clearProofPreview();
+    this.proofFile = null;
+    if (input) input.value = '';
+  }
+
+  private clearProofPreview(): void {
+    if (this.proofPreviewUrl) {
+      URL.revokeObjectURL(this.proofPreviewUrl);
+      this.proofPreviewUrl = null;
+    }
   }
 
   saveCorrection(): void {
@@ -146,6 +268,8 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.clearProofPreview();
+    this.clearViewProof();
     this.destroy$.next();
     this.destroy$.complete();
   }
@@ -322,6 +446,7 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
     this.mode = 'dues';
     this.viewId = null;
     this.viewDetail = null;
+    this.clearViewProof();
     this.loadDues();
     setTimeout(() => focusTxnSelector('.txn-list-search'), 0);
   }
@@ -330,6 +455,7 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
     this.mode = 'list';
     this.viewId = null;
     this.viewDetail = null;
+    this.clearViewProof();
     this.load();
     setTimeout(() => focusTxnSelector('.txn-list-search'), 0);
   }
@@ -340,6 +466,8 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
     this.viewDetail = null;
     this.message = '';
     this.errorMessage = '';
+    this.clearProofSelection();
+    this.clearViewProof();
     this.loadParties();
     this.form.reset({
       customerId: preselectCustomerId,
@@ -377,20 +505,23 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
     const v = this.form.getRawValue();
     this.errorMessage = '';
     this.saving = true;
+
+    const body = new FormData();
+    body.append('customerId', String(Number(v.customerId)));
+    body.append('paymentDate', String(v.paymentDate));
+    body.append('amount', String(Number(v.amount)));
+    body.append('paymentMethodId', String(Number(v.paymentMethodId)));
+    if (v.referenceNumber) body.append('referenceNumber', String(v.referenceNumber));
+    if (v.remarks) body.append('remarks', String(v.remarks));
+    if (this.proofFile) body.append('proofDocument', this.proofFile, this.proofFile.name);
+
     this.api
-      .post<number>('/customer-payments', {
-        customerId: Number(v.customerId),
-        paymentDate: v.paymentDate,
-        amount: Number(v.amount),
-        paymentMethodId: Number(v.paymentMethodId),
-        accountId: null,
-        referenceNumber: v.referenceNumber || null,
-        remarks: v.remarks || null
-      })
+      .postForm<number>('/customer-payments', body)
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
           this.message = 'Payment recorded.';
+          this.clearProofSelection();
           this.loadParties();
           this.openDues();
         },

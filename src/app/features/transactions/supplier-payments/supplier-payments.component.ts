@@ -1,5 +1,6 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, HostListener, OnDestroy, OnInit } from '@angular/core';
 import { FormBuilder, Validators } from '@angular/forms';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subject, finalize, takeUntil } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
@@ -60,8 +61,10 @@ export class SupplierPaymentsComponent implements OnInit, OnDestroy {
   proofFile: File | null = null;
   proofPreviewUrl: string | null = null;
   viewProofUrl: string | null = null;
+  viewProofSafeUrl: SafeResourceUrl | null = null;
   viewProofIsImage = false;
   loadingProof = false;
+  proofViewerOpen = false;
   private readonly destroy$ = new Subject<void>();
   private readonly maxProofBytes = 5 * 1024 * 1024;
   private readonly allowedProofTypes = new Set([
@@ -76,7 +79,8 @@ export class SupplierPaymentsComponent implements OnInit, OnDestroy {
     private api: ApiService,
     private fb: FormBuilder,
     private route: ActivatedRoute,
-    private router: Router
+    private router: Router,
+    private sanitizer: DomSanitizer
   ) {
     this.form = this.fb.group({
       supplierId: [null as number | null, Validators.required],
@@ -143,18 +147,52 @@ export class SupplierPaymentsComponent implements OnInit, OnDestroy {
       .subscribe({
         next: blob => {
           this.clearViewProof();
-          this.viewProofIsImage = blob.type.startsWith('image/');
-          this.viewProofUrl = URL.createObjectURL(blob);
+          const typed = this.typedProofBlob(blob, this.viewDetail?.['proofFileName']);
+          this.viewProofIsImage = typed.isImage;
+          this.viewProofUrl = URL.createObjectURL(typed.blob);
+          this.viewProofSafeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(this.viewProofUrl);
         },
         error: () => (this.errorMessage = 'Could not load proof document.')
       });
   }
 
+  private typedProofBlob(blob: Blob, fileName: unknown): { blob: Blob; isImage: boolean } {
+    const name = String(fileName ?? '');
+    let type = (blob.type || '').split(';')[0].trim().toLowerCase();
+    if (!type || type === 'application/octet-stream') {
+      if (/\.pdf$/i.test(name)) type = 'application/pdf';
+      else if (/\.png$/i.test(name)) type = 'image/png';
+      else if (/\.webp$/i.test(name)) type = 'image/webp';
+      else if (/\.gif$/i.test(name)) type = 'image/gif';
+      else if (/\.jpe?g$/i.test(name)) type = 'image/jpeg';
+    }
+    const typed = type && type !== blob.type ? new Blob([blob], { type }) : blob;
+    return { blob: typed, isImage: type.startsWith('image/') };
+  }
+
+  openProofViewer(): void {
+    if (!this.viewProofSafeUrl) return;
+    this.proofViewerOpen = true;
+  }
+
+  closeProofViewer(): void {
+    this.proofViewerOpen = false;
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  onProofViewerEscape(event: Event): void {
+    if (!this.proofViewerOpen) return;
+    event.preventDefault();
+    this.closeProofViewer();
+  }
+
   private clearViewProof(): void {
+    this.proofViewerOpen = false;
     if (this.viewProofUrl) {
       URL.revokeObjectURL(this.viewProofUrl);
       this.viewProofUrl = null;
     }
+    this.viewProofSafeUrl = null;
     this.viewProofIsImage = false;
     this.loadingProof = false;
   }

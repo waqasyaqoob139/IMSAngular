@@ -1,4 +1,5 @@
-<div class="page-shell" appPageNewShortcut [pageNewShortcutActive]="!saving && !showSaveConfirm" (pageNewShortcut)="startNew()">
+<div class="page-shell" [class.page-shell--purchase-book]="showForm && showBottomButtons"
+  appPageNewShortcut [pageNewShortcutActive]="!saving && !showSaveConfirm" (pageNewShortcut)="startNew()">
   <div class="txn-inline-alert txn-inline-alert--success" *ngIf="message" role="status">
     <span>{{ message }}</span>
     <button type="button" class="txn-inline-alert__close" (click)="message = ''" aria-label="Dismiss">×</button>
@@ -17,9 +18,7 @@
         </div>
       </div>
 
-      <div *ngIf="loading" class="loading-row">Loading purchases...</div>
-
-      <div class="data-table-wrap" *ngIf="!loading">
+      <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
             <tr>
@@ -164,7 +163,8 @@
 
   <!-- New purchase form -->
   <ng-container *ngIf="showForm">
-    <form [formGroup]="form" (ngSubmit)="requestSave($event)" appTxnFormKeyboard
+    <form class="purchase-form" [class.purchase-form--book]="showBottomButtons"
+      [formGroup]="form" (ngSubmit)="requestSave($event)" appTxnFormKeyboard
       [txnKeyboardActive]="!saving && !showSaveConfirm"
       [txnProductShortKeysEnabled]="enableProductShortKeys"
       [txnProductShortKeyMap]="productShortKeyMap"
@@ -193,6 +193,7 @@
         [stats]="daySummaryStats"
         (closed)="closeDaySummary()">
       </app-txn-day-summary>
+      <div class="purchase-form__scroll">
       <div class="purchase-layout">
         <div class="pos-main-col">
           <div class="section-card section-card--invoice">
@@ -311,7 +312,7 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr *ngFor="let i of displayLineIndices; let n = index" [formGroupName]="i"
+                    <tr *ngFor="let i of displayLineIndices; let n = index; trackBy: trackByLineIndex" [formGroupName]="i"
                       [class.pos-line--active]="activeLineIndex === i">
                       <td class="col-num text-muted">{{ n + 1 }}</td>
                       <td class="line-product-cell" [class.line-product-cell--search]="isTrailingEmptyRow(i)">
@@ -422,10 +423,7 @@
             </div>
           </div>
 
-          <button type="button" class="advanced-toggle" (click)="showAdvanced = !showAdvanced">
-            {{ showAdvanced ? '▾ Hide' : '▸ Show' }} discount, tax &amp; extra charges
-          </button>
-          <div class="section-card" *ngIf="showAdvanced">
+          <div class="section-card" *ngIf="showDiscountTax">
             <div class="section-card__body">
               <div class="row g-2">
                 <div class="col-md-4">
@@ -437,7 +435,7 @@
                   <input type="number" class="form-control" formControlName="taxAmount" step="0.01" min="0"
                     (input)="onTaxAmountInput()" />
                   <small class="text-muted" *ngIf="defaultTaxRate > 0">
-                    Default {{ defaultTaxRate }}% —
+                    Default {{ defaultTaxRate }}% from settings —
                     <button type="button" class="btn btn-link btn-sm p-0 align-baseline" (click)="applySuggestedTax()">recalculate</button>
                   </small>
                 </div>
@@ -450,10 +448,57 @@
           </div>
         </div>
 
-        <!-- Right: summary & payment -->
         <div class="summary-panel">
           <div class="summary-panel__head">Summary</div>
           <div class="summary-panel__body">
+            <ng-container *ngIf="showBottomButtons; else classicSummary">
+              <div class="summary-row">
+                <span>Total</span>
+                <span>{{ subTotal | number:'1.2-2' }}</span>
+              </div>
+              <div class="summary-row" *ngIf="showSupplierBalance">
+                <span>Previous balance</span>
+                <span>{{ previousBalanceAmount | number:'1.2-2' }}</span>
+              </div>
+              <div class="summary-row summary-row--field">
+                <label class="form-label mb-0" for="purchase-discount">Discount</label>
+                <input id="purchase-discount" type="number" class="form-control form-control-sm summary-money"
+                  formControlName="discountAmount" step="0.01" min="0"
+                  data-txn-focus="discount"
+                  (keydown)="onDiscountKeydown($event)" />
+              </div>
+              <div class="summary-row" *ngIf="invoiceTax > 0">
+                <span>Tax</span>
+                <span>{{ invoiceTax | number:'1.2-2' }}</span>
+              </div>
+              <div class="summary-row" *ngIf="invoiceFreight > 0">
+                <span>Freight / Other</span>
+                <span>{{ invoiceFreight | number:'1.2-2' }}</span>
+              </div>
+              <div class="summary-row total">
+                <span>Amount due</span>
+                <span>{{ amountDue | number:'1.2-2' }}</span>
+              </div>
+              <div class="summary-row summary-row--field">
+                <label class="form-label mb-0" for="purchase-paid">Paid</label>
+                <input id="purchase-paid" type="number" class="form-control form-control-sm summary-money"
+                  data-txn-focus="cash-amount"
+                  [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
+                  step="0.01" min="0" (ngModelChange)="onReceivedChanged()"
+                  (keydown)="onReceivedKeydown($event)" />
+              </div>
+              <div class="summary-row">
+                <span>Remaining</span>
+                <span [class.text-danger]="remainingDue > 0" class="fw-semibold">{{ remainingDue | number:'1.2-2' }}</span>
+              </div>
+              <p class="hint-text mb-0" *ngIf="remainingDue > 0">Still due {{ remainingDue | number:'1.2-2' }}</p>
+              <p class="hint-text mb-0" *ngIf="amountDue > 0 && remainingDue <= 0">Settled</p>
+            </ng-container>
+            <ng-template #classicSummary>
+            <div class="summary-row" *ngIf="showSupplierBalance">
+              <span>Previous balance</span>
+              <span>{{ previousBalanceAmount | number:'1.2-2' }}</span>
+            </div>
             <div class="summary-row">
               <span>Items subtotal</span>
               <span>{{ subTotal | number:'1.2-2' }}</span>
@@ -497,29 +542,40 @@
               </label>
             </div>
 
-            <div class="mt-2">
-              <label class="form-label">Received</label>
-              <input type="number" class="form-control" data-txn-focus="partial-amount"
+            <div *ngIf="paymentMode === 'cash'" class="mt-2">
+              <label class="form-label">Amount paid</label>
+              <input type="number" class="form-control" data-txn-focus="cash-amount"
                 [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
                 step="0.01" min="0"
-                (ngModelChange)="onReceivedChanged()"
+                (keydown.enter)="onCashAmountEnter($event)" />
+            </div>
+
+            <div *ngIf="paymentMode === 'partial'" class="mt-2">
+              <label class="form-label">Amount paid now</label>
+              <input type="number" class="form-control" data-txn-focus="partial-amount"
+                [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
+                step="0.01" min="0" [max]="grandTotal"
                 (keydown.enter)="onPartialPayEnter($event)" />
             </div>
 
-            <div class="summary-row mt-3">
-              <span>Paying now</span>
-              <span class="text-success fw-semibold">{{ paidTotal | number:'1.2-2' }}</span>
+            <div class="summary-row mt-3" *ngIf="paymentMode !== 'credit'">
+              <span>Paid</span>
+              <span class="fw-semibold">{{ amountReceived | number:'1.2-2' }}</span>
             </div>
-            <div class="summary-row">
+            <div class="summary-row" *ngIf="balanceTotal > 0">
               <span>Balance due</span>
-              <span class="fw-semibold" [class.text-danger]="balanceTotal > 0">{{ balanceTotal | number:'1.2-2' }}</span>
+              <span class="fw-semibold text-danger">{{ balanceTotal | number:'1.2-2' }}</span>
             </div>
             <p class="hint-text">{{ paymentModeLabel }}</p>
+            </ng-template>
 
-            <div class="form-footer flex-column">
-              <button class="btn btn-success w-100 pos-save-btn" type="button" data-txn-focus="save"
+            <div class="form-footer flex-column" *ngIf="!showBottomButtons">
+              <button class="btn w-100 pos-save-btn" type="button" data-txn-focus="save"
+                [class.btn-success]="canSavePurchase"
+                [class.btn-outline-secondary]="!canSavePurchase"
                 (click)="requestSave()"
-                [disabled]="saving || grandTotal <= 0" title="Save (Ctrl+S)">
+                [disabled]="!canSavePurchase"
+                title="Save (Ctrl+S)">
                 {{ saving ? 'Saving...' : (editingPurchaseId ? 'Update Purchase' : 'Save Purchase') }}
               </button>
               <button class="btn btn-secondary w-100" type="button" (click)="cancel()" [disabled]="saving" title="Back to list (Esc)">Cancel</button>
@@ -529,8 +585,57 @@
           </div>
         </div>
       </div>
+      </div>
+
+      <div class="purchase-book-bar" *ngIf="showBottomButtons">
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarSearch()" [disabled]="saving || navLoading">Search</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarPrevious()" [disabled]="saving || navLoading || !canGoPreviousBill">Previous</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarNext()" [disabled]="saving || navLoading || !canGoNextBill">Next</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarPrint()" [disabled]="saving || navLoading">Print</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarClear()" [disabled]="saving || navLoading">Clear</button>
+        <button type="button" class="btn btn-success btn-sm" data-txn-focus="save" (click)="toolbarSave()"
+          [disabled]="saving || navLoading || !canSavePurchase"
+          title="Save (Ctrl+S)">
+          {{ editingPurchaseId ? 'Update' : 'Save' }}
+        </button>
+        <button type="button" class="btn btn-outline-danger btn-sm" (click)="toolbarDeleteBill()" [disabled]="saving || navLoading || deleting">Delete</button>
+      </div>
     </form>
   </ng-container>
+
+  <div class="receipt-preview" *ngIf="showBillSearch" (keydown.escape)="closeBillSearch()">
+    <div class="receipt-preview__backdrop" (click)="closeBillSearch()"></div>
+    <div class="receipt-preview__panel sale-search-panel" role="dialog" aria-modal="true" aria-labelledby="purchase-bill-search-title" (click)="$event.stopPropagation()">
+      <div class="receipt-preview__head">
+        <h6 id="purchase-bill-search-title" class="receipt-preview__title">Search bill</h6>
+        <p class="receipt-preview__lead">Type invoice # or supplier, then select a row to open it.</p>
+      </div>
+      <div class="sale-search-panel__body">
+        <input id="purchase-bill-search-input" class="form-control mb-2" placeholder="Invoice # or supplier"
+          [(ngModel)]="billSearch" (input)="onBillSearchInput()" (keydown.escape)="closeBillSearch()" />
+        <div *ngIf="billSearchLoading" class="text-muted small py-2">Searching…</div>
+        <div class="data-table-wrap" *ngIf="!billSearchLoading">
+          <table class="data-table">
+            <thead>
+              <tr><th>Invoice #</th><th>Date</th><th>Supplier</th><th>Total</th></tr>
+            </thead>
+            <tbody>
+              <tr *ngIf="!billSearchResults.length" class="empty-row">
+                <td colspan="4">No matching purchases.</td>
+              </tr>
+              <tr *ngFor="let p of billSearchResults" class="sale-search-row" tabindex="0"
+                (click)="selectSearchedBill(p)" (keydown.enter)="selectSearchedBill(p)">
+                <td><strong>{{ p.purchaseNumber }}</strong></td>
+                <td>{{ p.invoiceDate | appDate }}</td>
+                <td>{{ p.supplierName }}</td>
+                <td>{{ p.grandTotal | number:'1.2-2' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div class="receipt-preview" *ngIf="showPdfReceiptPreview" (keydown.escape)="closePdfReceiptPreview()">
     <div class="receipt-preview__backdrop" (click)="closePdfReceiptPreview()"></div>

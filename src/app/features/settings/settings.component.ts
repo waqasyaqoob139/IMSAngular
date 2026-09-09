@@ -147,6 +147,7 @@ export class SettingsComponent implements OnInit {
       || s.settingKey === 'SaleShowCustomerBalance'
       || s.settingKey === 'SaleShowBottomButtons'
       || s.settingKey === 'SaleShowSaveConfirm'
+      || s.settingKey === 'SaleShowDiscountTax'
     );
   }
 
@@ -250,6 +251,7 @@ export class SettingsComponent implements OnInit {
           this.appSettings = res.data ?? [];
           this.ensureBackupPathSetting();
           this.ensureDashboardLayoutSetting();
+          this.ensureSaleClientSettings();
         },
         error: () => (this.errorMessage = 'Cannot load app settings.')
       });
@@ -267,6 +269,51 @@ export class SettingsComponent implements OnInit {
         description: 'Home dashboard: simple (easy) or full (detailed)'
       }
     ];
+  }
+
+  /** Ensure sale-page toggles exist even on older databases. */
+  private ensureSaleClientSettings(): void {
+    const defaults: Array<{ settingKey: string; settingValue: string; description: string }> = [
+      {
+        settingKey: 'SaleShowSaveConfirm',
+        settingValue: 'true',
+        description: 'Show save popup (Sale / Sale & Print / Sale & Digital). Off = save and print with no popup'
+      },
+      {
+        settingKey: 'SaleShowDiscountTax',
+        settingValue: 'false',
+        description: 'Show discount & tax section on the sale page'
+      },
+      {
+        settingKey: 'SaleShowBottomButtons',
+        settingValue: 'false',
+        description: 'Bottom toolbar on sale page (Search, Previous, Next, Print, Clear, Save, Delete)'
+      },
+      {
+        settingKey: 'SaleShowCustomerBalance',
+        settingValue: 'false',
+        description: 'Show customer previous balance on sale page'
+      },
+      {
+        settingKey: 'SaleShowProfit',
+        settingValue: 'true',
+        description: 'Show profit on sale list and reports'
+      }
+    ];
+
+    for (const d of defaults) {
+      if (this.appSettings.some(s => s.settingKey === d.settingKey)) continue;
+      this.appSettings = [
+        ...this.appSettings,
+        {
+          settingId: 0,
+          settingKey: d.settingKey,
+          settingValue: d.settingValue,
+          category: 'Client',
+          description: d.description
+        }
+      ];
+    }
   }
 
   get dashboardLayoutSetting(): AppSetting | undefined {
@@ -407,7 +454,7 @@ export class SettingsComponent implements OnInit {
       .subscribe({
         next: () => {
           this.message = 'App settings saved.';
-          this.clientProfile.load();
+          this.clientProfile.load(true);
         },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });
@@ -418,7 +465,7 @@ export class SettingsComponent implements OnInit {
       InvoiceFooter: 'Receipt footer text',
       ThermalPrinterName: 'Thermal printer name',
       ThermalPaperWidthMm: 'Paper width (mm)',
-      AutoPrintSaleReceipt: 'Print receipt immediately after save (when Ask before save is off)',
+      AutoPrintSaleReceipt: 'Also used on Receipt tab — when save popup is off, receipt prints on save',
       LowStockAlert: 'Low stock alerts on dashboard',
       DefaultLocationId: 'Default store location ID',
       AllowNegativeStock: 'Allow selling without stock',
@@ -432,8 +479,9 @@ export class SettingsComponent implements OnInit {
       SaleDocumentLabel: 'Sale number label',
       SaleShowProfit: 'Show profit',
       SaleShowCustomerBalance: 'Show customer previous balance',
-      SaleShowBottomButtons: 'Bottom buttons (Search, Previous, Next, Print, Clear, Save, Delete Bill)',
-      SaleShowSaveConfirm: 'Ask before save (Sale / Sale & Print / Sale & Digital)',
+      SaleShowBottomButtons: 'Sale book layout (Amount due / Received / Change — hides Cash, Credit, Partial)',
+      SaleShowSaveConfirm: 'Show save popup (Sale / Sale & Print / Sale & Digital)',
+      SaleShowDiscountTax: 'Show discount & tax section',
       EnabledReports: 'Extra reports',
       DashboardLayout: 'Home dashboard'
     };
@@ -449,7 +497,8 @@ export class SettingsComponent implements OnInit {
       || key === 'SaleShowProfit'
       || key === 'SaleShowCustomerBalance'
       || key === 'SaleShowBottomButtons'
-      || key === 'SaleShowSaveConfirm';
+      || key === 'SaleShowSaveConfirm'
+      || key === 'SaleShowDiscountTax';
   }
 
   isProductSearchModeSetting(key: string): boolean {

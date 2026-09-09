@@ -15,8 +15,7 @@
     </div>
 
     <div class="content-panel">
-      <div *ngIf="loading" class="loading-row">Loading users...</div>
-      <div class="data-table-wrap" *ngIf="!loading">
+      <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
             <tr>
@@ -145,8 +144,7 @@
     </div>
 
     <div class="content-panel">
-      <div *ngIf="loading" class="loading-row">Loading roles...</div>
-      <div class="data-table-wrap" *ngIf="!loading">
+      <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
             <tr>

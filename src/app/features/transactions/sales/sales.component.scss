@@ -315,6 +315,10 @@
     line-height: 1.2;
   }
 
+  .line-total-cell {
+    font-variant-numeric: tabular-nums;
+  }
+
   .col-num {
     width: 1.5rem;
     text-align: center;
