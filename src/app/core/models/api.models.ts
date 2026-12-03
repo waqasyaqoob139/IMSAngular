@@ -31,6 +31,11 @@ export interface LookupsDto {
   expenseCategories: LookupItem[];
 }
 
+export interface PosLookupsDto {
+  locations: LookupItem[];
+  paymentMethods: { id: number; code: string; name: string; isCash: boolean; isCredit: boolean }[];
+}
+
 export interface LoginResponse {
   token: string;
   userId: number;

@@ -243,9 +243,9 @@ export class StockTransfersComponent implements OnInit, OnDestroy {
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
-          this.message = 'Transfer saved.';
-          this.showForm = false;
           this.load();
+          this.openCreate();
+          this.message = 'Transfer saved.';
         },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });

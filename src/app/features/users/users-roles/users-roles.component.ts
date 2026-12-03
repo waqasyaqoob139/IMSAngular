@@ -1,7 +1,7 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { FormBuilder, Validators } from '@angular/forms';
-import { finalize } from 'rxjs';
+import { Subscription, finalize } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { UiDialogService } from '../../../core/services/ui-dialog.service';
@@ -30,6 +30,8 @@ interface AppUser {
   isActive: boolean;
   isSuperUser: boolean;
   lastLoginOn?: string;
+  extraPermissionCodes?: string[];
+  deniedPermissionCodes?: string[];
 }
 
 interface AppRole {
@@ -62,7 +64,7 @@ type UsersRolesView = 'users-list' | 'user-form' | 'roles-list' | 'role-form';
   styleUrl: './users-roles.component.scss',
   standalone: false
 })
-export class UsersRolesComponent implements OnInit {
+export class UsersRolesComponent implements OnInit, OnDestroy {
   view: UsersRolesView = 'users-list';
   users: AppUser[] = [];
   userPagination = new ListPagination();
@@ -77,6 +79,9 @@ export class UsersRolesComponent implements OnInit {
   editingUserId: number | null = null;
   editingSuperUserSelf = false;
   userForm;
+  /** Checked pages for this user (role baseline + custom adds/removes). */
+  selectedUserPermissions = new Set<string>();
+  private roleIdSub?: Subscription;
 
   editingRoleId: number | null = null;
   roleForm;
@@ -109,7 +114,15 @@ export class UsersRolesComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.roleIdSub = this.userForm.get('roleId')!.valueChanges.subscribe(roleId => {
+      if (this.view !== 'user-form' || this.editingSuperUserSelf) return;
+      this.applyRolePagesToUserSelection(roleId);
+    });
     this.loadAll();
+  }
+
+  ngOnDestroy(): void {
+    this.roleIdSub?.unsubscribe();
   }
 
   get userFormTitle(): string {
@@ -204,39 +217,39 @@ export class UsersRolesComponent implements OnInit {
     return item.permissionCode;
   }
 
-  hasFullGroupAccess(fullAccessCode: string): boolean {
-    return this.selectedPermissions.has(fullAccessCode);
+  hasFullGroupAccess(fullAccessCode: string, target: Set<string> = this.selectedPermissions): boolean {
+    return target.has(fullAccessCode);
   }
 
-  isPermissionChecked(code: string): boolean {
+  isPermissionChecked(code: string, target: Set<string> = this.selectedPermissions): boolean {
     const parent = getFullAccessParent(code);
-    if (parent && this.selectedPermissions.has(parent)) {
+    if (parent && target.has(parent)) {
       return true;
     }
-    return this.selectedPermissions.has(code);
+    return target.has(code);
   }
 
-  isPermissionDisabled(code: string): boolean {
+  isPermissionDisabled(code: string, target: Set<string> = this.selectedPermissions): boolean {
     const parent = getFullAccessParent(code);
-    return !!parent && this.selectedPermissions.has(parent);
+    return !!parent && target.has(parent);
   }
 
-  onPermissionToggle(code: string, event: Event): void {
+  onPermissionToggle(code: string, event: Event, target: Set<string> = this.selectedPermissions): void {
     event.preventDefault();
     event.stopPropagation();
-    this.togglePermission(code, !this.isPermissionChecked(code));
+    this.togglePermission(code, !this.isPermissionChecked(code, target), target);
   }
 
-  onCategoryToggle(group: PermissionGroupView, event: Event): void {
+  onCategoryToggle(group: PermissionGroupView, event: Event, target: Set<string> = this.selectedPermissions): void {
     event.preventDefault();
     event.stopPropagation();
-    this.toggleCategory(group, !this.isCategoryFullySelected(group));
+    this.toggleCategory(group, !this.isCategoryFullySelected(group, target), target);
   }
 
-  onCardClick(code: string, event: Event): void {
+  onCardClick(code: string, event: Event, target: Set<string> = this.selectedPermissions): void {
     if ((event.target as HTMLElement).tagName === 'INPUT') return;
-    if (this.isPermissionDisabled(code)) return;
-    this.togglePermission(code, !this.isPermissionChecked(code));
+    if (this.isPermissionDisabled(code, target)) return;
+    this.togglePermission(code, !this.isPermissionChecked(code, target), target);
   }
 
   get currentUserId(): number | null {
@@ -256,7 +269,12 @@ export class UsersRolesComponent implements OnInit {
     this.editingSuperUserSelf = false;
     this.view = 'user-form';
     this.errorMessage = '';
-    this.userForm.reset({ isActive: true, roleId: this.roles[0]?.roleId ?? null });
+    const roleId = this.roles[0]?.roleId ?? null;
+    this.userForm.reset({ isActive: true, roleId }, { emitEvent: false });
+    this.applyRolePagesToUserSelection(roleId);
+    this.userForm.get('username')?.enable({ emitEvent: false });
+    this.userForm.get('roleId')?.enable({ emitEvent: false });
+    this.userForm.get('isActive')?.enable({ emitEvent: false });
     this.userForm.get('password')?.setValidators([Validators.required, Validators.minLength(6)]);
     this.userForm.get('password')?.updateValueAndValidity();
   }
@@ -271,6 +289,7 @@ export class UsersRolesComponent implements OnInit {
     this.editingSuperUserSelf = user.isSuperUser && user.userId === this.currentUserId;
     this.view = 'user-form';
     this.errorMessage = '';
+    this.selectedUserPermissions = normalizeGroupedPermissionsForEdit(this.effectivePermissionCodes(user));
     this.userForm.patchValue({
       username: user.username,
       fullName: user.fullName,
@@ -279,7 +298,7 @@ export class UsersRolesComponent implements OnInit {
       roleId: user.roleId,
       password: '',
       isActive: user.isActive
-    });
+    }, { emitEvent: false });
     this.userForm.get('password')?.clearValidators();
     this.userForm.get('password')?.setValidators([Validators.minLength(6)]);
     this.userForm.get('password')?.updateValueAndValidity();
@@ -300,6 +319,7 @@ export class UsersRolesComponent implements OnInit {
     this.view = 'users-list';
     this.editingUserId = null;
     this.editingSuperUserSelf = false;
+    this.selectedUserPermissions = new Set();
     this.userForm.get('username')?.enable({ emitEvent: false });
     this.userForm.get('roleId')?.enable({ emitEvent: false });
     this.userForm.get('isActive')?.enable({ emitEvent: false });
@@ -311,6 +331,10 @@ export class UsersRolesComponent implements OnInit {
       this.userForm.markAllAsTouched();
       return;
     }
+    if (!this.editingSuperUserSelf && this.selectedUserPermissions.size === 0) {
+      this.errorMessage = 'Select at least one page for this user.';
+      return;
+    }
     const v = this.userForm.getRawValue();
     const body = {
       username: v.username,
@@ -319,7 +343,10 @@ export class UsersRolesComponent implements OnInit {
       phone: v.phone || null,
       roleId: v.roleId,
       password: v.password || null,
-      isActive: v.isActive
+      isActive: v.isActive,
+      permissionCodes: this.editingSuperUserSelf
+        ? undefined
+        : stripGroupedChildrenWhenFullAccess(Array.from(this.selectedUserPermissions))
     };
     this.saving = true;
     this.message = '';
@@ -329,13 +356,25 @@ export class UsersRolesComponent implements OnInit {
       : this.api.post('/users', body);
     req.pipe(finalize(() => (this.saving = false))).subscribe({
       next: () => {
-        this.message = 'User saved successfully.';
-        this.view = 'users-list';
-        this.editingUserId = null;
         this.loadAll();
+        this.openCreateUser();
+        this.message = 'User saved. Page changes apply after the user logs in again.';
       },
       error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
     });
+  }
+
+  /** Effective pages = (role pages − denied) + extras. */
+  private effectivePermissionCodes(user: AppUser): string[] {
+    const roleCodes = this.roles.find(r => r.roleId === user.roleId)?.permissionCodes ?? [];
+    const denied = new Set(user.deniedPermissionCodes ?? []);
+    const extras = user.extraPermissionCodes ?? [];
+    return [...new Set([...roleCodes.filter(c => !denied.has(c)), ...extras])];
+  }
+
+  private applyRolePagesToUserSelection(roleId: number | null): void {
+    const roleCodes = this.roles.find(r => r.roleId === roleId)?.permissionCodes ?? [];
+    this.selectedUserPermissions = normalizeGroupedPermissionsForEdit(roleCodes);
   }
 
   async deleteUser(user: AppUser): Promise<void> {
@@ -357,6 +396,7 @@ export class UsersRolesComponent implements OnInit {
     this.view = 'role-form';
     this.errorMessage = '';
     this.roleForm.reset({ roleName: '', description: '' });
+    this.roleForm.get('roleName')?.enable({ emitEvent: false });
     this.selectedPermissions = new Set([PERMISSIONS.dashboard]);
   }
 
@@ -381,36 +421,36 @@ export class UsersRolesComponent implements OnInit {
     this.errorMessage = '';
   }
 
-  togglePermission(code: string, checked: boolean): void {
+  togglePermission(code: string, checked: boolean, target: Set<string> = this.selectedPermissions): void {
     const group = PERMISSION_GROUP_CONFIG.find(g => g.fullAccessCode === code);
     if (group) {
       if (checked) {
-        this.selectedPermissions.add(code);
+        target.add(code);
         for (const child of group.childCodes) {
-          this.selectedPermissions.delete(child);
+          target.delete(child);
         }
       } else {
-        this.selectedPermissions.delete(code);
+        target.delete(code);
       }
       return;
     }
 
-    if (isGroupedChildCode(code) && this.hasFullGroupAccess(getFullAccessParent(code)!)) {
+    if (isGroupedChildCode(code) && this.hasFullGroupAccess(getFullAccessParent(code)!, target)) {
       return;
     }
 
-    if (checked) this.selectedPermissions.add(code);
-    else this.selectedPermissions.delete(code);
+    if (checked) target.add(code);
+    else target.delete(code);
   }
 
-  toggleCategory(group: PermissionGroupView, checked: boolean): void {
+  toggleCategory(group: PermissionGroupView, checked: boolean, target: Set<string> = this.selectedPermissions): void {
     for (const p of group.items) {
-      this.togglePermission(p.permissionCode, checked);
+      this.togglePermission(p.permissionCode, checked, target);
     }
   }
 
-  isCategoryFullySelected(group: PermissionGroupView): boolean {
-    return group.items.every(p => this.isPermissionChecked(p.permissionCode));
+  isCategoryFullySelected(group: PermissionGroupView, target: Set<string> = this.selectedPermissions): boolean {
+    return group.items.every(p => this.isPermissionChecked(p.permissionCode, target));
   }
 
   saveRole(): void {
@@ -433,11 +473,9 @@ export class UsersRolesComponent implements OnInit {
       : this.api.post('/roles', body);
     req.pipe(finalize(() => (this.saving = false))).subscribe({
       next: () => {
-        this.message = 'Role saved. Affected users must log in again for changes to apply.';
-        this.view = 'roles-list';
-        this.editingRoleId = null;
-        this.roleForm.get('roleName')?.enable({ emitEvent: false });
         this.loadAll();
+        this.openCreateRole();
+        this.message = 'Role saved. Affected users must log in again for changes to apply.';
       },
       error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
     });

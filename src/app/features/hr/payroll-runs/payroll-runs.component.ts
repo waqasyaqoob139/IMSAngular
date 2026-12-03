@@ -7,6 +7,7 @@ import { getApiErrorMessage, PaginatedList } from '../../../core/models/api.mode
 import { blockSaveIfInvalid } from '../../../core/utils/form-validation';
 import { ListPagination } from '../../../core/utils/list-pagination';
 import { todayIsoDate } from '../../../core/utils/date-format';
+import { flexibleTextContains } from '../../../core/utils/search-text';
 
 interface PayrollRunListItem {
   payrollRunId: number;
@@ -34,6 +35,8 @@ interface PayrollLine {
   daysWorked: number;
   grossAmount: number;
   deductionAmount: number;
+  advanceRecovery: number;
+  advanceOutstanding: number;
   netAmount: number;
   isPaid: boolean;
   remarks?: string;
@@ -71,9 +74,11 @@ export class PayrollRunsComponent implements OnInit {
   pagination = new ListPagination();
   lineSearch = '';
   paymentMethodId = 1;
+  selectedIds = new Set<number>();
   message = '';
   errorMessage = '';
   showCreate = false;
+  partialMonth = false;
   viewId: number | null = null;
   headerForm;
 
@@ -98,12 +103,24 @@ export class PayrollRunsComponent implements OnInit {
     return this.detail?.status === 1;
   }
 
-  get isFinalized(): boolean {
-    return (this.detail?.status ?? 0) >= 2;
+  canEditLine(line: PayrollLine): boolean {
+    return !line.isPaid;
+  }
+
+  get hasEditableLines(): boolean {
+    return (this.detail?.lines.some(l => !l.isPaid) ?? false);
   }
 
   get unpaidCount(): number {
-    return this.detail?.lines.filter(l => !l.isPaid && l.netAmount > 0).length ?? 0;
+    return this.detail?.lines.filter(l => !l.isPaid && (l.netAmount > 0 || l.advanceRecovery > 0)).length ?? 0;
+  }
+
+  get paidLinesCount(): number {
+    return this.detail?.lines.filter(l => l.isPaid).length ?? 0;
+  }
+
+  get totalAdvance(): number {
+    return this.detail?.lines.reduce((s, l) => s + Number(l.advanceRecovery || 0), 0) ?? 0;
   }
 
   get periodDayCount(): number {
@@ -116,7 +133,7 @@ export class PayrollRunsComponent implements OnInit {
     const q = this.lineSearch.trim().toLowerCase();
     if (!q) return this.detail.lines;
     return this.detail.lines.filter(
-      l => l.fullName.toLowerCase().includes(q) || l.employeeCode.toLowerCase().includes(q)
+      l => flexibleTextContains(l.fullName, q) || flexibleTextContains(l.employeeCode, q)
     );
   }
 
@@ -130,12 +147,90 @@ export class PayrollRunsComponent implements OnInit {
   }
 
   get createPeriodPreview(): string {
-    const v = this.headerForm.getRawValue();
-    const month = v.month ?? this.currentMonth();
-    const start = `${month}-01`;
-    const end = v.payThrough ?? this.defaultPayThrough(month);
-    const days = this.inclusiveDays(start, end);
-    return `${this.periodLabel(start, end)} · ${days} day(s)`;
+    const month = this.headerForm.get('month')?.value ?? this.currentMonth();
+    const [year, monthNumber] = month.split('-').map(Number);
+    const title = new Date(year, monthNumber - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    if (!this.partialMonth) return title;
+    const end = this.headerForm.get('payThrough')?.value ?? this.defaultPayThrough(month);
+    return `${title}, up to ${this.periodLabel(`${month}-01`, end)}`;
+  }
+
+  get payableLines(): PayrollLine[] {
+    return this.detail?.lines.filter(l => !l.isPaid && (l.netAmount > 0 || l.advanceRecovery > 0)) ?? [];
+  }
+
+  get selectedPayable(): PayrollLine[] {
+    return this.payableLines.filter(l => this.selectedIds.has(l.payrollRunLineId));
+  }
+
+  get selectedTotal(): number {
+    return this.selectedPayable.reduce((s, l) => s + Number(l.netAmount || 0), 0);
+  }
+
+  get visiblePayable(): PayrollLine[] {
+    return this.filteredLines.filter(l => !l.isPaid && (l.netAmount > 0 || l.advanceRecovery > 0));
+  }
+
+  get allPayableSelected(): boolean {
+    return this.visiblePayable.length > 0 && this.visiblePayable.every(l => this.selectedIds.has(l.payrollRunLineId));
+  }
+
+  isChecked(line: PayrollLine): boolean {
+    return this.selectedIds.has(line.payrollRunLineId);
+  }
+
+  toggleLine(line: PayrollLine, checked: boolean): void {
+    if (line.isPaid) return;
+    if (checked) this.selectedIds.add(line.payrollRunLineId);
+    else this.selectedIds.delete(line.payrollRunLineId);
+  }
+
+  toggleAllPayable(checked: boolean): void {
+    for (const line of this.visiblePayable) {
+      if (checked) this.selectedIds.add(line.payrollRunLineId);
+      else this.selectedIds.delete(line.payrollRunLineId);
+    }
+  }
+
+  get hasDailyStaff(): boolean {
+    return this.detail?.lines.some(l => l.salaryTypeId === 2) ?? false;
+  }
+
+  displayDays(line: PayrollLine): number {
+    const stored = Number(line.daysWorked || 0);
+    if (stored > 0) return stored;
+    return this.periodDayCount;
+  }
+
+  get monthRun(): PayrollRunListItem | undefined {
+    const month = this.headerForm.get('month')?.value ?? this.currentMonth();
+    return this.runs.find(run => String(run.periodStart).startsWith(month));
+  }
+
+  monthName(start: string, end: string): string {
+    const s = new Date(start);
+    const e = new Date(end);
+    const title = s.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const lastDay = new Date(s.getFullYear(), s.getMonth() + 1, 0).getDate();
+    if (s.getDate() === 1 && e.getDate() === lastDay && s.getMonth() === e.getMonth() && s.getFullYear() === e.getFullYear()) {
+      return title;
+    }
+    return this.periodLabel(start, end);
+  }
+
+  createOrOpen(): void {
+    const existing = this.monthRun;
+    if (existing && !this.partialMonth) {
+      this.openDetail(existing.payrollRunId);
+      return;
+    }
+    this.createRun();
+  }
+
+  friendlyStatus(status: number): string {
+    if (status === 1) return 'Check amounts';
+    if (status === 3) return 'Paid';
+    return 'Ready to pay';
   }
 
   onSearch(): void {
@@ -202,10 +297,12 @@ export class PayrollRunsComponent implements OnInit {
     const v = this.headerForm.getRawValue();
     const month = v.month ?? this.currentMonth();
     const periodStart = `${month}-01`;
-    const periodEnd = v.payThrough ?? this.defaultPayThrough(month);
+    const periodEnd = this.partialMonth
+      ? (v.payThrough ?? this.defaultPayThrough(month))
+      : this.defaultPayThrough(month);
 
     if (periodEnd < periodStart) {
-      this.errorMessage = 'Pay-through date cannot be before the 1st of the month.';
+      this.errorMessage = 'Pick a date inside that month.';
       return;
     }
 
@@ -222,7 +319,7 @@ export class PayrollRunsComponent implements OnInit {
       .subscribe({
         next: res => {
           this.showCreate = false;
-          this.message = 'Payroll run created.';
+          this.message = 'Salary list is ready.';
           this.openDetail(Number(res.data));
           this.load();
         },
@@ -234,15 +331,33 @@ export class PayrollRunsComponent implements OnInit {
     this.viewId = id;
     this.showCreate = false;
     this.lineSearch = '';
+    this.selectedIds = new Set<number>();
     this.loading = true;
     this.errorMessage = '';
     this.api
       .get<PayrollDetail>(`/payrollruns/${id}`)
       .pipe(finalize(() => (this.loading = false)))
       .subscribe({
-        next: res => (this.detail = res.data ?? null),
+        next: res => {
+          this.detail = res.data ?? null;
+          this.fillMissingDays();
+        },
         error: () => (this.errorMessage = 'Failed to load payroll run.')
       });
+  }
+
+  private fillMissingDays(): void {
+    if (!this.detail) return;
+    const days = this.periodDayCount;
+    for (const line of this.detail.lines) {
+      if (!line.isPaid && Number(line.daysWorked || 0) <= 0) {
+        line.daysWorked = days;
+        if (line.salaryTypeId === 2) {
+          line.grossAmount = Math.round(line.dailyRate * days * 100) / 100;
+          this.recalcLine(line);
+        }
+      }
+    }
   }
 
   closeDetail(): void {
@@ -251,18 +366,19 @@ export class PayrollRunsComponent implements OnInit {
     this.load();
   }
 
-  onPeriodEndChange(): void {
-    if (!this.detail || !this.isDraft) return;
-    this.recalculateAllLines();
-  }
-
   onDaysChange(line: PayrollLine): void {
-    if (line.salaryTypeId !== 2 || !this.detail) return;
+    if (!this.canEditLine(line) || line.salaryTypeId !== 2 || !this.detail) return;
     line.grossAmount = Math.round(line.dailyRate * Number(line.daysWorked || 0) * 100) / 100;
     this.recalcLine(line);
   }
 
   onDeductionChange(line: PayrollLine): void {
+    if (!this.canEditLine(line)) return;
+    this.recalcLine(line);
+  }
+
+  onAdvanceChange(line: PayrollLine): void {
+    if (!this.canEditLine(line)) return;
     this.recalcLine(line);
   }
 
@@ -284,10 +400,13 @@ export class PayrollRunsComponent implements OnInit {
   }
 
   private recalcLine(line: PayrollLine): void {
-    const deduction = Math.max(0, Number(line.deductionAmount || 0));
     const gross = Number(line.grossAmount || 0);
-    line.deductionAmount = Math.min(deduction, gross);
-    line.netAmount = Math.round((gross - line.deductionAmount) * 100) / 100;
+    const deduction = Math.min(Math.max(0, Number(line.deductionAmount || 0)), gross);
+    const room = Math.max(0, gross - deduction);
+    const advanceCap = Math.min(room, Math.max(0, Number(line.advanceOutstanding || 0)));
+    line.deductionAmount = deduction;
+    line.advanceRecovery = Math.min(Math.max(0, Number(line.advanceRecovery || 0)), advanceCap);
+    line.netAmount = Math.round((gross - line.deductionAmount - line.advanceRecovery) * 100) / 100;
 
     if (this.detail) {
       this.detail.totalGross = this.detail.lines.reduce((s, l) => s + l.grossAmount, 0);
@@ -301,15 +420,156 @@ export class PayrollRunsComponent implements OnInit {
       employeeId: l.employeeId,
       daysWorked: Number(l.daysWorked || 0),
       deductionAmount: Number(l.deductionAmount || 0),
+      advanceRecovery: Number(l.advanceRecovery || 0),
       remarks: l.remarks || null
     }));
   }
 
-  saveDraft(): void {
-    if (!this.detail || this.saving || !this.isDraft) return;
+  private savePayload() {
+    return {
+      periodStart: this.detail!.periodStart,
+      periodEnd: this.detail!.periodEnd,
+      runDate: this.detail!.runDate,
+      remarks: this.detail!.remarks || null,
+      lines: this.buildLinePayload()
+    };
+  }
 
-    this.saving = true;
+  async paySelected(): Promise<void> {
+    if (!this.detail || this.payingAll || this.saving || this.selectedPayable.length === 0) return;
+    const from = this.paymentMethodId === 1 ? 'cash' : 'bank';
+    if (!(await this.dialogs.confirm(
+      `Pay ${this.selectedPayable.length} selected employee(s) from ${from}? Total cash/bank: ${this.selectedTotal.toLocaleString()}.`,
+      { title: 'Pay selected', severity: 'warning', confirmLabel: 'Pay' }
+    ))) return;
+
+    const lineIds = this.selectedPayable.map(l => l.payrollRunLineId);
+    const wasDraft = this.isDraft;
+    this.payingAll = true;
     this.errorMessage = '';
+
+    const disburse = () => {
+      this.api
+        .post<{ paidCount: number; totalAmount: number }>(`/payrollruns/${this.detail!.payrollRunId}/disburse-selected`, {
+          lineIds,
+          paymentDate: todayIsoDate(),
+          paymentMethodId: this.paymentMethodId,
+          remarks: `Salary ${this.detail!.runNumber}`
+        })
+        .pipe(finalize(() => (this.payingAll = false)))
+        .subscribe({
+          next: () => {
+            this.message = 'Selected salaries paid.';
+            this.openDetail(this.detail!.payrollRunId);
+            this.load();
+          },
+          error: err => (this.errorMessage = getApiErrorMessage(err, 'Could not pay the selected salaries.'))
+        });
+    };
+
+    this.api.put<number>(`/payrollruns/${this.detail.payrollRunId}`, this.savePayload()).subscribe({
+      next: () => {
+        if (!wasDraft) {
+          disburse();
+          return;
+        }
+        this.api
+          .post<number>(`/payrollruns/${this.detail!.payrollRunId}/finalize`, {
+            periodEnd: this.detail!.periodEnd,
+            lines: this.buildLinePayload()
+          })
+          .subscribe({
+            next: () => disburse(),
+            error: err => {
+              this.payingAll = false;
+              this.errorMessage = getApiErrorMessage(err, 'Could not prepare salaries for payment.');
+            }
+          });
+      },
+      error: err => {
+        this.payingAll = false;
+        this.errorMessage = getApiErrorMessage(err, 'Could not save the salaries.');
+      }
+    });
+  }
+
+  async undoPayment(line: PayrollLine): Promise<void> {
+    if (!this.detail || !line.isPaid || this.payingAll) return;
+    if (!(await this.dialogs.confirm(
+      `Undo payment for ${line.fullName}? Money goes back, and you can change the amounts then pay again.`,
+      { title: 'Undo payment', severity: 'danger', confirmLabel: 'Undo' }
+    ))) return;
+
+    this.payingAll = true;
+    this.errorMessage = '';
+    this.api
+      .post<unknown>(`/payrollruns/lines/${line.payrollRunLineId}/rollback`, {})
+      .pipe(finalize(() => (this.payingAll = false)))
+      .subscribe({
+        next: () => {
+          this.message = `Undone for ${line.fullName}. Change the amounts if needed, then pay again.`;
+          this.openDetail(this.detail!.payrollRunId);
+          this.load();
+        },
+        error: err => (this.errorMessage = getApiErrorMessage(err, 'Could not undo this payment.'))
+      });
+  }
+
+  async undoAllPayments(): Promise<void> {
+    if (!this.detail || this.payingAll || this.paidLinesCount === 0) return;
+    if (!(await this.dialogs.confirm(
+      `Undo all ${this.paidLinesCount} paid salary(ies) for this month? Money goes back for everyone, and you can pay again.`,
+      { title: 'Undo all payments', severity: 'danger', confirmLabel: 'Undo all' }
+    ))) return;
+
+    this.payingAll = true;
+    this.errorMessage = '';
+    this.api
+      .post<{ count?: number }>(`/payrollruns/${this.detail.payrollRunId}/rollback-all`, {})
+      .pipe(finalize(() => (this.payingAll = false)))
+      .subscribe({
+        next: () => {
+          this.message = 'All salary payments for this month were undone. You can change amounts and pay again.';
+          this.openDetail(this.detail!.payrollRunId);
+          this.load();
+        },
+        error: err => (this.errorMessage = getApiErrorMessage(err, 'Could not undo the payroll.'))
+      });
+  }
+
+  async payEveryone(): Promise<void> {
+    if (!this.detail || this.payingAll || this.saving || this.unpaidCount === 0) return;
+    const cashLabel = this.paymentMethodId === 1 ? 'cash' : 'bank';
+    if (!(await this.dialogs.confirm(
+      `Pay ${this.unpaidCount} people from ${cashLabel}? Advance already given is cut off. Hand over ${this.unpaidTotal.toLocaleString()}.`,
+      { title: 'Pay salaries', severity: 'warning', confirmLabel: 'Pay everyone' }
+    ))) return;
+
+    this.payingAll = true;
+    this.errorMessage = '';
+    const finish = () => {
+      this.api
+        .post<{ paidCount: number; totalAmount: number }>(`/payrollruns/${this.detail!.payrollRunId}/disburse-all`, {
+          paymentDate: todayIsoDate(),
+          paymentMethodId: this.paymentMethodId,
+          remarks: `Salary ${this.detail!.runNumber}`
+        })
+        .pipe(finalize(() => (this.payingAll = false)))
+        .subscribe({
+          next: () => {
+            this.message = 'Salaries paid.';
+            this.openDetail(this.detail!.payrollRunId);
+            this.load();
+          },
+          error: err => (this.errorMessage = getApiErrorMessage(err, 'Could not pay salaries.'))
+        });
+    };
+
+    if (!this.isDraft) {
+      finish();
+      return;
+    }
+
     this.api
       .put<number>(`/payrollruns/${this.detail.payrollRunId}`, {
         periodStart: this.detail.periodStart,
@@ -318,13 +578,25 @@ export class PayrollRunsComponent implements OnInit {
         remarks: this.detail.remarks || null,
         lines: this.buildLinePayload()
       })
-      .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
-          this.message = 'Payroll saved.';
-          this.openDetail(this.detail!.payrollRunId);
+          this.api
+            .post<number>(`/payrollruns/${this.detail!.payrollRunId}/finalize`, {
+              periodEnd: this.detail!.periodEnd,
+              lines: this.buildLinePayload()
+            })
+            .subscribe({
+              next: () => finish(),
+              error: err => {
+                this.payingAll = false;
+                this.errorMessage = getApiErrorMessage(err, 'Could not lock the salaries.');
+              }
+            });
         },
-        error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
+        error: err => {
+          this.payingAll = false;
+          this.errorMessage = getApiErrorMessage(err, 'Could not save the salaries.');
+        }
       });
   }
 
@@ -357,22 +629,52 @@ export class PayrollRunsComponent implements OnInit {
   payLine(line: PayrollLine): void {
     if (!this.detail || line.isPaid || this.payingLineId) return;
 
-    this.payingLineId = line.payrollRunLineId;
-    this.errorMessage = '';
+    const send = () => {
+      this.payingLineId = line.payrollRunLineId;
+      this.errorMessage = '';
+      this.api
+        .post<number>(`/payrollruns/lines/${line.payrollRunLineId}/disburse`, {
+          paymentDate: todayIsoDate(),
+          paymentMethodId: this.paymentMethodId,
+          remarks: `Salary ${this.detail!.runNumber}`
+        })
+        .pipe(finalize(() => (this.payingLineId = null)))
+        .subscribe({
+          next: () => {
+            this.message = `Paid ${line.fullName}.`;
+            this.openDetail(this.detail!.payrollRunId);
+            this.load();
+          },
+          error: err => (this.errorMessage = getApiErrorMessage(err, 'Could not pay this person.'))
+        });
+    };
+
+    if (!this.isDraft) {
+      send();
+      return;
+    }
+
     this.api
-      .post<number>(`/payrollruns/lines/${line.payrollRunLineId}/disburse`, {
-        paymentDate: todayIsoDate(),
-        paymentMethodId: this.paymentMethodId,
-        remarks: `Payroll ${this.detail.runNumber}`
+      .put<number>(`/payrollruns/${this.detail.payrollRunId}`, {
+        periodStart: this.detail.periodStart,
+        periodEnd: this.detail.periodEnd,
+        runDate: this.detail.runDate,
+        remarks: this.detail.remarks || null,
+        lines: this.buildLinePayload()
       })
-      .pipe(finalize(() => (this.payingLineId = null)))
       .subscribe({
         next: () => {
-          this.message = `Paid ${line.fullName}.`;
-          this.openDetail(this.detail!.payrollRunId);
-          this.load();
+          this.api
+            .post<number>(`/payrollruns/${this.detail!.payrollRunId}/finalize`, {
+              periodEnd: this.detail!.periodEnd,
+              lines: this.buildLinePayload()
+            })
+            .subscribe({
+              next: () => send(),
+              error: err => (this.errorMessage = getApiErrorMessage(err, 'Could not lock the salaries.'))
+            });
         },
-        error: err => (this.errorMessage = getApiErrorMessage(err, 'Payment failed.'))
+        error: err => (this.errorMessage = getApiErrorMessage(err, 'Could not save the salaries.'))
       });
   }
 
@@ -442,9 +744,6 @@ export class PayrollRunsComponent implements OnInit {
   }
 
   private defaultPayThrough(monthValue: string): string {
-    const today = todayIsoDate();
-    if (today.startsWith(monthValue)) return today;
-
     const [year, month] = monthValue.split('-').map(Number);
     const lastDay = new Date(year, month, 0).getDate();
     return `${monthValue}-${String(lastDay).padStart(2, '0')}`;

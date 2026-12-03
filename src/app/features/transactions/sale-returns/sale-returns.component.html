@@ -6,19 +6,73 @@
     <div class="content-panel">
       <div class="toolbar">
         <span class="toolbar-title">Sales Returns</span>
-        <input class="form-control txn-list-search" appTxnAutofocus placeholder="Search..." [(ngModel)]="search" (keyup.enter)="onSearch()" />
-        <button class="btn btn-outline-secondary btn-sm" (click)="onSearch()" [disabled]="loading">Search</button>
         <div class="toolbar-actions">
           <button class="btn btn-primary btn-sm" (click)="openCreate()">+ New Return</button>
         </div>
       </div>
+
+      <div class="return-filters" data-enter-search>
+        <input
+          class="form-control form-control-sm txn-list-search"
+          appTxnAutofocus
+          placeholder="Return # / invoice / customer / item / amount / date"
+          [(ngModel)]="search"
+          (keyup.enter)="onSearch()" />
+
+        <input
+          class="form-control form-control-sm return-filters__invoice"
+          placeholder="Invoice no"
+          [(ngModel)]="invoiceNo"
+          (keyup.enter)="onSearch()" />
+
+        <app-searchable-select
+          [(ngModel)]="customerId"
+          [items]="customerSelectOptions"
+          [small]="true"
+          [nullable]="true"
+          nullLabel="All customers"
+          [serverFilter]="true"
+          (searchChange)="onCustomerSearch($event)"
+          (ngModelChange)="onSearch()" />
+
+        <app-searchable-select
+          class="return-filters__product"
+          [(ngModel)]="productId"
+          [items]="productSelectOptions"
+          [small]="true"
+          [nullable]="true"
+          nullLabel="All products"
+          [serverFilter]="true"
+          (searchChange)="onProductSearch($event)"
+          (ngModelChange)="onSearch()" />
+
+        <app-date-picker [(ngModel)]="fromDate" ariaLabel="From date" (ngModelChange)="onSearch()" />
+        <app-date-picker [(ngModel)]="toDate" ariaLabel="To date" (ngModelChange)="onSearch()" />
+
+        <button type="button" class="btn btn-primary btn-sm" data-enter-search-button (click)="onSearch()" [disabled]="loading">
+          Apply
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="filterToday()" [disabled]="loading">
+          Today
+        </button>
+        <button
+          type="button"
+          class="btn btn-outline-secondary btn-sm"
+          (click)="clearFilters()"
+          [disabled]="loading || !hasActiveFilters">
+          Clear
+        </button>
+      </div>
+
       <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
             <tr><th>Return #</th><th>Date</th><th>Invoice</th><th>Customer</th><th>Amount</th><th>Created By</th><th class="col-actions">Actions</th></tr>
           </thead>
           <tbody>
-            <tr *ngIf="items.length === 0" class="empty-row"><td colspan="7">No sale returns yet.</td></tr>
+            <tr *ngIf="items.length === 0" class="empty-row">
+              <td colspan="7">{{ hasActiveFilters ? 'No sale returns match these filters.' : 'No sale returns yet.' }}</td>
+            </tr>
             <tr *ngFor="let r of items">
               <td><strong>{{ r.saleReturnNumber }}</strong></td>
               <td>{{ r.returnDate | appDate:'datetime' }}</td>
@@ -180,7 +234,9 @@
           <div class="col-md-4">
             <label class="form-label">Sale Invoice *</label>
             <app-searchable-select formControlName="saleId" appTxnAutofocus txnFocus="sale"
-              [items]="saleSelectOptions" [serverFilter]="true" placeholder="Search invoice #..."
+              [items]="saleSelectOptions" [serverFilter]="true" [wide]="true"
+              [selectedText]="selectedSaleLabel"
+              placeholder="Invoice # / customer / item / amount / date"
               (searchChange)="onSaleSearch($event)"
               (selectionChange)="onSaleChange()"
               (keydown.enter)="onQuickFieldEnter($event, 'sale')" />

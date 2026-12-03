@@ -1,8 +1,10 @@
 import { NgModule } from '@angular/core';
 import { RouterModule, Routes } from '@angular/router';
 import { authGuard } from './core/guards/auth.guard';
+import { requireDatabaseConfiguredGuard, setupPageGuard } from './core/guards/setup.guard';
 import { MainLayoutComponent } from './layout/main-layout/main-layout.component';
 import { LoginComponent } from './features/auth/login/login.component';
+import { SetupComponent } from './features/setup/setup.component';
 import { DashboardComponent } from './features/dashboard/dashboard.component';
 import { UnitsComponent } from './features/masters/units/units.component';
 import { ProductsComponent } from './features/masters/products/products.component';
@@ -38,11 +40,12 @@ import { PayrollRunsComponent } from './features/hr/payroll-runs/payroll-runs.co
 import { SalaryPaymentsComponent } from './features/hr/salary-payments/salary-payments.component';
 
 const routes: Routes = [
-  { path: 'login', component: LoginComponent },
+  { path: 'setup', component: SetupComponent, canActivate: [setupPageGuard] },
+  { path: 'login', component: LoginComponent, canActivate: [requireDatabaseConfiguredGuard] },
   {
     path: '',
     component: MainLayoutComponent,
-    canActivate: [authGuard],
+    canActivate: [requireDatabaseConfiguredGuard, authGuard],
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
       { path: 'no-access', component: NoAccessComponent },

@@ -11,6 +11,7 @@ import {
   ViewChild,
   forwardRef
 } from '@angular/core';
+import { focusNextAfterElement } from '../../../core/utils/page-form-keyboard';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import flatpickr from 'flatpickr';
 import type { Instance as FlatpickrInstance } from 'flatpickr/dist/types/instance';
@@ -37,6 +38,8 @@ export class DatePickerComponent implements ControlValueAccessor, AfterViewInit,
   @Input() maxDate?: string | null;
 
   @ViewChild('inputRef', { static: true }) inputRef!: ElementRef<HTMLInputElement>;
+
+  constructor(private readonly hostRef: ElementRef<HTMLElement>) {}
 
   @HostBinding('attr.tabindex') hostTabIndex = '-1';
   disabled = false;
@@ -102,7 +105,7 @@ export class DatePickerComponent implements ControlValueAccessor, AfterViewInit,
   @HostListener('focus')
   handleHostFocus(): void {
     const input = this.picker?.altInput ?? this.inputRef.nativeElement;
-    input.focus();
+    input.focus({ preventScroll: true });
   }
 
   private initPicker(): void {
@@ -112,7 +115,7 @@ export class DatePickerComponent implements ControlValueAccessor, AfterViewInit,
       altInputClass: this.small ? 'form-control form-control-sm' : 'form-control',
       altFormat: 'd-m-Y',
       allowInput: false,
-      clickOpens: true,
+      clickOpens: false,
       disableMobile: true,
       appendTo: document.body,
       static: false,
@@ -126,7 +129,28 @@ export class DatePickerComponent implements ControlValueAccessor, AfterViewInit,
         this.value = next;
         this.onChange(next);
       },
-      onClose: () => this.onTouched()
+      onClose: () => this.onTouched(),
+      onReady: (_dates, _str, instance) => {
+        const input = instance.altInput ?? instance.input;
+        input.addEventListener('keydown', (event: KeyboardEvent) => {
+          if (this.disabled) return;
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            instance.open();
+            return;
+          }
+          if (event.key === 'Enter') {
+            if (instance.isOpen) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const host = this.hostRef.nativeElement;
+            const root =
+              (host.closest('.page-shell') as HTMLElement | null) ??
+              (host.closest('main.page-content') as HTMLElement | null);
+            if (root) focusNextAfterElement(root, host);
+          }
+        });
+      }
     });
 
     if (this.value) {

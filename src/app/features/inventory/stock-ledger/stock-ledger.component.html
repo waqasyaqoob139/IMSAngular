@@ -15,7 +15,7 @@
 
   <div class="report-workspace__band">
     <div class="report-workspace__toolbar">
-      <div class="report-workspace__toolbar-filters">
+      <div class="report-workspace__toolbar-filters" data-enter-search>
         <app-searchable-select
           class="report-filter--wide"
           [(ngModel)]="productId"
@@ -36,24 +36,29 @@
         <app-date-picker [(ngModel)]="fromDate" ariaLabel="From date" />
         <app-date-picker [(ngModel)]="toDate" ariaLabel="To date" />
 
-        <button type="button" class="btn btn-primary btn-sm" (click)="onSearch()" [disabled]="loading">
+        <button type="button" class="btn btn-primary btn-sm" data-enter-search-button (click)="onSearch()" [disabled]="loading">
           Apply
         </button>
       </div>
 
       <div class="report-workspace__toolbar-actions">
-        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="printReport()" [disabled]="loading || !rows.length">
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="printReport()" [disabled]="loading || exporting || !rows.length">
           Print
         </button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="exportExcel()" [disabled]="loading || !rows.length">
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="exportExcel()" [disabled]="loading || exporting || !rows.length">
           Excel
         </button>
         <button type="button" class="btn btn-outline-primary btn-sm" (click)="exportPdf(false)" [disabled]="loading || exporting || !rows.length">
           PDF
         </button>
-        <button type="button" class="btn btn-primary btn-sm" (click)="exportPdf(true)" [disabled]="loading || exporting || !rows.length" title="Share PDF (WhatsApp)">
+        <a
+          class="btn btn-primary btn-sm"
+          [class.disabled]="loading || exporting || !rows.length"
+          [attr.href]="!loading && rows.length ? whatsappShareHref : null"
+          title="Open WhatsApp"
+          (click)="onSharePdfClick($event)">
           Share
-        </button>
+        </a>
       </div>
     </div>
   </div>

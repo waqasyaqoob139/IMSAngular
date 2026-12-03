@@ -178,15 +178,24 @@ export class VendorClaimsComponent implements OnInit {
   loadLookups(): void {
     this.lookupsService.getLookups().subscribe({
       next: data => {
-        this.suppliers = (data.suppliers ?? []).map(s => ({
-          id: Number((s as { id?: number }).id),
-          name: String((s as { name?: string }).name)
-        }));
         this.locations = (data.locations ?? []).map(l => ({
           id: Number((l as { id?: number }).id),
           name: String((l as { name?: string }).name)
         }));
       }
+    });
+    this.lookupsService.searchSuppliers().subscribe(items => {
+      this.suppliers = items.map(s => ({ id: s.id, name: s.name }));
+    });
+  }
+
+  onSupplierSearch(query: string): void {
+    this.lookupsService.searchSuppliers(query).subscribe(items => {
+      this.suppliers = this.lookupsService.mergeNamedOptions(
+        this.suppliers,
+        items,
+        this.createForm.get('supplierId')?.value
+      );
     });
   }
 
@@ -272,9 +281,9 @@ export class VendorClaimsComponent implements OnInit {
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
-          this.message = 'Claim recorded. Stock sent to vendor.';
-          this.showForm = false;
           this.load();
+          this.openCreate();
+          this.message = 'Claim recorded. Stock sent to vendor.';
         },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });
@@ -313,15 +322,24 @@ export class VendorClaimsComponent implements OnInit {
           supplierClaimLineId: [line.supplierClaimLineId],
           productName: [line.productName],
           qtyPending: [line.qtyPending],
-          quantity: [line.qtyPending, [Validators.required, Validators.min(0.01)]]
+          quantity: [0, [Validators.required, Validators.min(0), Validators.max(line.qtyPending)]]
         })
       );
     }
   }
 
+  fillPendingQuantities(): void {
+    for (const line of this.receiveLines.controls) {
+      const pending = Number(line.get('qtyPending')?.value || 0);
+      line.get('quantity')?.setValue(pending);
+    }
+  }
+
   saveReceive(): void {
-    if (!this.viewId || this.receiving || this.receiveForm.invalid) {
-      this.receiveForm.markAllAsTouched();
+    if (!this.viewId || this.receiving) return;
+    this.receiveForm.markAllAsTouched();
+    if (this.receiveForm.invalid) {
+      this.errorMessage = 'Quantity cannot be more than pending.';
       return;
     }
     const v = this.receiveForm.getRawValue();
@@ -329,9 +347,10 @@ export class VendorClaimsComponent implements OnInit {
       .filter(l => Number(l.quantity) > 0)
       .map(l => ({ supplierClaimLineId: Number(l.supplierClaimLineId), quantity: Number(l.quantity) }));
     if (lines.length === 0) {
-      this.errorMessage = 'Enter quantity to receive.';
+      this.errorMessage = 'Type the quantity received today. Leave 0 for items still with the vendor.';
       return;
     }
+    this.errorMessage = '';
     this.receiving = true;
     this.api
       .post<number>(`/inventory/claims/${this.viewId}/receive`, {

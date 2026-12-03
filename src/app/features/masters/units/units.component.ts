@@ -124,11 +124,11 @@ export class UnitsComponent implements OnInit {
 
     req.pipe(finalize(() => (this.saving = false))).subscribe({
       next: () => {
+        const saved = this.editingId ? 'Unit updated.' : 'Unit created.';
         this.lookupsService.invalidate();
-        this.message = this.editingId ? 'Unit updated.' : 'Unit created.';
-        this.showForm = false;
-        this.editingId = null;
         this.load();
+        this.openCreate();
+        this.message = saved;
       },
       error: err => (this.errorMessage = err?.error?.message ?? 'Save failed.')
     });

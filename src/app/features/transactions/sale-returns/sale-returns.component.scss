@@ -8,6 +8,40 @@
   }
 }
 
+.return-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--ims-border);
+  background: #fff;
+
+  .txn-list-search,
+  .return-filters__invoice {
+    flex: 1 1 10rem;
+    min-width: 9rem;
+    max-width: 14rem;
+  }
+
+  app-searchable-select {
+    flex: 1 1 11rem;
+    min-width: 10rem;
+    max-width: 16rem;
+  }
+
+  app-searchable-select.return-filters__product {
+    flex: 1 1 12rem;
+    min-width: 11rem;
+    max-width: 18rem;
+  }
+
+  app-date-picker {
+    flex: 0 1 9.5rem;
+    min-width: 8.5rem;
+  }
+}
+
 .return-view-header {
   display: flex;
   align-items: center;

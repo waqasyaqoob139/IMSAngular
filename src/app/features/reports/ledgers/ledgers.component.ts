@@ -1,7 +1,8 @@
-import { Component, OnInit } from '@angular/core';
-import { finalize } from 'rxjs';
+import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Subject, debounceTime, distinctUntilChanged, finalize, map, switchMap, takeUntil } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ExportPrintService } from '../../../core/services/export-print.service';
+import { whatsAppSendUrl } from '../../../core/services/pdf-share.service';
 import { LookupsService } from '../../../core/services/lookups.service';
 import { PaginatedList } from '../../../core/models/api.models';
 import { ListPagination } from '../../../core/utils/list-pagination';
@@ -35,7 +36,7 @@ interface LedgerRow {
   templateUrl: './ledgers.component.html',
   standalone: false
 })
-export class LedgersComponent implements OnInit {
+export class LedgersComponent implements OnInit, OnDestroy {
   ledgerType: 'customer' | 'supplier' | 'product' = 'customer';
   customers: PartyOption[] = [];
   suppliers: PartyOption[] = [];
@@ -47,6 +48,8 @@ export class LedgersComponent implements OnInit {
   rows: LedgerRow[] = [];
   exportMessage = '';
   exporting = false;
+  private readonly destroy$ = new Subject<void>();
+  private readonly partySearch$ = new Subject<{ type: 'customer' | 'supplier'; query: string }>();
 
   readonly ledgerTypeOptions: SearchableSelectOption[] = [
     { value: 'customer', label: 'Customer Ledger' },
@@ -83,18 +86,41 @@ export class LedgersComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    this.lookupsService.getLookups().subscribe({
-      next: data => {
-        this.customers = (data.customers ?? []).map(c => ({
-          id: Number((c as { id?: number }).id),
-          name: String((c as { name?: string }).name)
-        }));
-        this.suppliers = (data.suppliers ?? []).map(s => ({
-          id: Number((s as { id?: number }).id),
-          name: String((s as { name?: string }).name)
-        }));
-      }
-    });
+    this.partySearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged((a, b) => a.type === b.type && a.query === b.query),
+        switchMap(({ type, query }) =>
+          (type === 'supplier'
+            ? this.lookupsService.searchSuppliers(query)
+            : this.lookupsService.searchCustomers(query)
+          ).pipe(map(items => ({ type, items })))
+        ),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(({ type, items }) => {
+        if (type === 'supplier') {
+          this.suppliers = this.lookupsService.mergeNamedOptions(this.suppliers, items, this.partyId);
+        } else {
+          this.customers = this.lookupsService.mergeNamedOptions(this.customers, items, this.partyId);
+        }
+      });
+    this.reloadPartyOptions();
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
+  onPartySearch(query: string): void {
+    if (this.ledgerType === 'product') return;
+    this.partySearch$.next({ type: this.ledgerType, query });
+  }
+
+  private reloadPartyOptions(query = ''): void {
+    if (this.ledgerType === 'product') return;
+    this.partySearch$.next({ type: this.ledgerType, query });
   }
 
   private ensureProductsLoaded(): void {
@@ -133,6 +159,8 @@ export class LedgersComponent implements OnInit {
     this.rows = [];
     if (this.ledgerType === 'product') {
       this.ensureProductsLoaded();
+    } else {
+      this.reloadPartyOptions();
     }
   }
 
@@ -236,17 +264,23 @@ export class LedgersComponent implements OnInit {
         rows: this.buildExportRows()
       });
       this.exportMessage =
-        result === 'shared'
-          ? 'PDF shared.'
-          : result === 'downloaded'
-            ? share
-              ? 'PDF downloaded — open WhatsApp to send it.'
-              : 'PDF downloaded.'
-            : result === 'cancelled'
-              ? 'Share cancelled.'
-              : 'Could not export.';
+        result === 'downloaded'
+          ? share
+            ? 'WhatsApp opened. Attach the downloaded PDF and send.'
+            : 'PDF downloaded.'
+          : 'Could not export.';
     } finally {
       this.exporting = false;
+    }
+  }
+
+  get whatsappShareHref(): string {
+    return whatsAppSendUrl(`${this.reportTitle} PDF`);
+  }
+
+  onSharePdfClick(event: MouseEvent): void {
+    if (this.loading || this.exporting || !this.rows.length) {
+      event.preventDefault();
     }
   }
 }

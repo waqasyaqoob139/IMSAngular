@@ -1,6 +1,6 @@
-// Angular (this app)  http://HOST:8081
-// API                 http://HOST:8079/api
+// IIS: API URL is decided at runtime from this PC's address + public/config.json
 export const environment = {
   production: true,
-  apiUrl: `http://${window.location.hostname}:8079/api`
+  useRelativeApi: false,
+  defaultApiPort: 8079
 };

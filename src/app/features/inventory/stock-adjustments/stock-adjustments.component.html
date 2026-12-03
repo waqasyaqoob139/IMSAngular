@@ -14,21 +14,20 @@
       <div class="data-table-wrap" [appBusy]="loading">
         <table class="data-table">
           <thead>
-            <tr><th>Number</th><th>Adjustment Date</th><th>Type</th><th>Location</th><th>Notes</th><th>Lines</th><th>Created At</th><th>Created By</th><th class="col-actions">Actions</th></tr>
+            <tr><th>Number</th><th>Adjustment Date</th><th>Type</th><th>Location</th><th>Lines</th><th>Created At</th><th>Created By</th><th class="col-actions">Actions</th></tr>
           </thead>
           <tbody>
-            <tr *ngIf="items.length === 0" class="empty-row"><td colspan="9">No adjustments yet.</td></tr>
+            <tr *ngIf="items.length === 0" class="empty-row"><td colspan="8">No adjustments yet.</td></tr>
             <tr *ngFor="let a of items">
               <td><strong>{{ a.adjustmentNumber }}</strong></td>
               <td>{{ a.adjustmentDate | appDate }}</td>
               <td>{{ a.adjustmentTypeName }}</td>
               <td>{{ a.locationName }}</td>
-              <td>{{ a.reason }}</td>
               <td>{{ a.lineCount }}</td>
               <td>{{ a.createdOn | appDate:'datetime' }}</td>
               <td>{{ a.createdByUsername || '—' }}</td>
               <td class="col-actions">
-                <app-action-icon-button icon="view" label="View stock adjustment" (activated)="openView(a)" />
+                <app-action-icon-button icon="edit" label="Edit stock adjustment" (activated)="openEditFromList(a)" />
               </td>
             </tr>
           </tbody>
@@ -47,6 +46,9 @@
     <div class="adjustment-view-header">
       <button type="button" class="btn-back" (click)="closeView()">← Back to adjustments</button>
       <span>Stock adjustment details</span>
+      <button type="button" class="btn btn-outline-primary btn-sm" (click)="openEdit(viewDetail!)" *ngIf="!loadingDetail && viewDetail">
+        Edit adjustment
+      </button>
     </div>
 
     <div *ngIf="loadingDetail" class="adjustment-view-loading">
@@ -79,10 +81,6 @@
           </div>
         </div>
 
-        <div class="adjustment-reason">
-          <span>Reason / notes</span>
-          <p>{{ detail.reason || 'No reason or notes were entered for this adjustment.' }}</p>
-        </div>
       </section>
 
       <section class="adjustment-audit-card">
@@ -137,7 +135,7 @@
                 <th class="text-center">Change</th>
                 <th class="text-end">After</th>
                 <th class="text-end">Unit cost</th>
-                <th>Line notes</th>
+                <th class="text-end">Retail / piece</th>
               </tr>
             </thead>
             <tbody>
@@ -168,7 +166,7 @@
                   {{ line.balanceAfter == null ? '—' : (line.balanceAfter | number:'1.0-4') }}
                 </td>
                 <td class="text-end">{{ line.unitCost | number:'1.2-2' }}</td>
-                <td class="adjustment-line-notes">{{ line.notes || '—' }}</td>
+                <td class="text-end">{{ line.retailPrice | number:'1.2-2' }}</td>
               </tr>
             </tbody>
           </table>
@@ -181,36 +179,43 @@
     <div class="page-header">
       <div class="page-header-left">
         <button type="button" class="btn-back" (click)="cancel()" [disabled]="saving">← Back</button>
-        <h4>New Stock Adjustment</h4>
+        <h4>{{ isEditMode ? 'Edit Stock Adjustment' : 'New Stock Adjustment' }}</h4>
       </div>
     </div>
     <div class="form-panel">
-      <form [formGroup]="form" (ngSubmit)="save()" appSaveShortcut [saveShortcutActive]="!saving" (saveShortcut)="save()">
+      <form [formGroup]="form" class="stock-adjustment-form" (ngSubmit)="save()" appSaveShortcut [saveShortcutActive]="!saving" (saveShortcut)="save()">
         <div class="row g-2 mb-3">
           <div class="col-md-3">
             <label class="form-label">Date *</label>
-            <app-date-picker formControlName="adjustmentDate"></app-date-picker>
+            <app-date-picker formControlName="adjustmentDate" data-txn-focus="adjDate"
+              (keydown.enter)="onHeaderEnter($event, 'adjDate')"></app-date-picker>
           </div>
           <div class="col-md-4">
-            <label class="form-label">Location *</label>
-            <app-searchable-select formControlName="locationId"
-              [items]="locationSelectOptions" placeholder="Choose..." />
+            <label class="form-label">Location <span class="text-muted">(optional)</span></label>
+            <app-searchable-select formControlName="locationId" txnFocus="adjLocation"
+              [items]="locationSelectOptions" placeholder="Use default" [nullable]="true"
+              (keydown.enter)="onHeaderEnter($event, 'adjLocation')" />
             <small class="text-muted" *ngIf="loadingLocationStock">Loading stock for location…</small>
+            <small class="text-muted" *ngIf="!loadingLocationStock && !form.get('locationId')?.value">Uses default location from Settings when empty.</small>
           </div>
           <div class="col-md-4">
             <label class="form-label">Type *</label>
-            <app-searchable-select formControlName="adjustmentTypeId"
-              [items]="adjustmentTypeOptions" />
+            <app-searchable-select formControlName="adjustmentTypeId" txnFocus="adjType"
+              [items]="adjustmentTypeOptions"
+              (keydown.enter)="onHeaderEnter($event, 'adjType')" />
             <small class="text-muted">Vendor claims use the Vendor Claims screen.</small>
-          </div>
-          <div class="col-md-4">
-            <label class="form-label">Notes</label>
-            <input class="form-control" formControlName="notes" placeholder="Optional detail" />
           </div>
         </div>
 
-        <p class="hint-text mb-2">
-          Enter the <strong>physical count</strong> you counted. System stock is shown for the selected location.
+        <p class="hint-text mb-2" *ngIf="!isEditMode">
+          <strong>Qty is in pieces</strong>, not boxes or packets. Example: 20 boxes of 100 pieces plus 15 loose pieces = 2015.
+          System stock is the piece count at the selected location.
+          Enter <strong>cost</strong> and <strong>retail per piece</strong> for opening stock so the sale screen picks up the right price.
+          Same item at two costs? Add two lines and enter the <strong>pieces of each lot</strong> (e.g. 2000 then 15), not the running total.
+        </p>
+        <p class="hint-text mb-2" *ngIf="isEditMode">
+          You can change <strong>type</strong>, date, notes, cost, or retail even after some stock was sold.
+          Changing <strong>qty</strong>, product, or location still needs the full unsold qty available.
         </p>
 
         <div class="data-table-wrap">
@@ -218,40 +223,58 @@
             <thead>
               <tr>
                 <th class="col-product">Product</th>
-                <th class="col-system-stock">System stock</th>
-                <th class="col-physical">Physical count</th>
-                <th class="col-cost">Unit cost</th>
-                <th class="col-notes">Notes</th>
+                <th class="col-system-stock" *ngIf="!isEditMode">System stock (pieces)</th>
+                <th class="col-physical">{{ isEditMode ? 'Qty change (pieces)' : 'Qty (pieces)' }}</th>
+                <th class="col-cost">Cost / piece</th>
+                <th class="col-retail">Retail / piece</th>
                 <th class="col-actions"></th>
               </tr>
             </thead>
             <tbody formArrayName="lines">
               <tr *ngFor="let line of lines.controls; let i = index" [formGroupName]="i">
                 <td class="col-product">
-                  <app-searchable-select formControlName="productId" [wide]="true"
+                  <app-searchable-select formControlName="productId"
+                    [txnFocus]="'adj-' + i + '-product'"
                     [items]="productSelectOptions" [serverFilter]="true"
+                    [selectedText]="lineSelectedName(i)"
                     placeholder="Type to find product..."
                     (selectionChange)="onProductChange(i)"
                     (searchChange)="onProductSearch($event)"
-                    (openChange)="onProductPickerOpen($event)" />
+                    (openChange)="onProductPickerOpen($event)"
+                    (keydown.enter)="onProductEnter($event, i)" />
                   <small class="text-muted" *ngIf="loadingProducts">Loading…</small>
                 </td>
-                <td class="col-system-stock">
-                  <span class="system-stock-value" *ngIf="line.get('productId')?.value">
+                <td class="col-system-stock" *ngIf="!isEditMode">
+                  <span class="system-stock-value" *ngIf="line.get('productId')?.value && !isLotLine(i)">
                     {{ lineSystemStock(i) | number:'1.0-4' }}
                   </span>
+                  <span class="system-stock-value" *ngIf="line.get('productId')?.value && isLotLine(i)">Lot</span>
                   <span class="system-stock-empty" *ngIf="!line.get('productId')?.value">—</span>
                 </td>
                 <td class="col-physical">
-                  <input type="number" class="form-control form-control-sm" formControlName="physicalCount"
-                    step="0.01" min="0" placeholder="Counted qty" />
+                  <input *ngIf="!isEditMode" type="number" class="form-control form-control-sm" formControlName="physicalCount"
+                    step="0.01" min="0" [attr.data-line-index]="i" data-line-field="quantity"
+                    title="Quantity in pieces"
+                    [placeholder]="isLotLine(i) ? 'Pieces of this lot' : 'Pieces'"
+                    (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'quantity')"
+                    (keydown.tab)="onLineTab(i, 'quantity', $event)" />
+                  <input *ngIf="isEditMode" type="number" class="form-control form-control-sm" formControlName="quantityChange"
+                    step="0.01" [attr.data-line-index]="i" data-line-field="quantity"
+                    title="Positive adds stock, negative removes"
+                    (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'quantity')"
+                    (keydown.tab)="onLineTab(i, 'quantity', $event)" />
                 </td>
                 <td class="col-cost">
                   <input type="number" class="form-control form-control-sm" formControlName="unitCost"
-                    step="0.01" min="0" />
+                    step="0.01" min="0" [attr.data-line-index]="i" data-line-field="unitCost"
+                    (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'unitCost')"
+                    (keydown.tab)="onLineTab(i, 'unitCost', $event)" />
                 </td>
-                <td class="col-notes">
-                  <input class="form-control form-control-sm" formControlName="notes" />
+                <td class="col-retail">
+                  <input type="number" class="form-control form-control-sm" formControlName="unitRetail"
+                    step="0.01" min="0" [attr.data-line-index]="i" data-line-field="unitRetail"
+                    (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'unitRetail')"
+                    (keydown.tab)="onLineTab(i, 'unitRetail', $event)" />
                 </td>
                 <td class="col-actions">
                   <app-action-icon-button icon="remove" variant="danger" [label]="'Remove line ' + (i + 1)"
@@ -264,7 +287,9 @@
         <button type="button" class="btn btn-sm btn-outline-primary mt-2" (click)="addLine()">+ Add Line</button>
 
         <div class="form-footer">
-          <button class="btn btn-success" type="submit" [disabled]="saving">{{ saving ? 'Saving...' : 'Save Adjustment' }}</button>
+          <button class="btn btn-success" type="submit" [disabled]="saving">
+            {{ saving ? 'Saving...' : (isEditMode ? 'Update Adjustment' : 'Save Adjustment') }}
+          </button>
           <button class="btn btn-secondary" type="button" (click)="cancel()" [disabled]="saving">Cancel</button>
         </div>
       </form>

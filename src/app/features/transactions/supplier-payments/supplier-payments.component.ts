@@ -66,6 +66,8 @@ export class SupplierPaymentsComponent implements OnInit, OnDestroy {
   loadingProof = false;
   proofViewerOpen = false;
   private readonly destroy$ = new Subject<void>();
+  /** Supplier the amount box belongs to. A new supplier clears the amount. */
+  private amountForSupplierId: number | null = null;
   private readonly maxProofBytes = 5 * 1024 * 1024;
   private readonly allowedProofTypes = new Set([
     'image/jpeg',
@@ -386,8 +388,8 @@ export class SupplierPaymentsComponent implements OnInit, OnDestroy {
       });
   }
 
-  loadParties(): void {
-    this.loadingParties = true;
+  loadParties(search = '', showLoading = true): void {
+    if (showLoading) this.loadingParties = true;
     this.api
       .get<
         PaginatedList<{
@@ -398,24 +400,32 @@ export class SupplierPaymentsComponent implements OnInit, OnDestroy {
           currentBalance: number;
         }>
       >('/supplier-payments/parties', {
-        pageSize: ListPagination.masterLookupPageSize
+        pageSize: ListPagination.pickerBrowsePageSize,
+        search: search.trim() || undefined
       })
       .pipe(finalize(() => (this.loadingParties = false)))
       .subscribe({
         next: res => {
-          this.suppliers = (res.data?.items ?? [])
-            .map(s => ({
-              id: s.supplierId,
-              name: s.supplierName,
-              phone: s.phone ?? null,
-              balance: Number(s.currentBalance ?? 0),
-              openingBalance: Number(s.openingBalance ?? 0)
-            }))
-            .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
+          const incoming = (res.data?.items ?? []).map(s => ({
+            id: s.supplierId,
+            name: s.supplierName,
+            phone: s.phone ?? null,
+            balance: Number(s.currentBalance ?? 0),
+            openingBalance: Number(s.openingBalance ?? 0)
+          }));
+          const selectedId = Number(this.form.get('supplierId')?.value || 0);
+          const kept = selectedId ? this.suppliers.filter(s => s.id === selectedId) : [];
+          const map = new Map(incoming.map(s => [s.id, s]));
+          for (const k of kept) if (!map.has(k.id)) map.set(k.id, k);
+          this.suppliers = [...map.values()].sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
           this.onSupplierChange(this.form.get('supplierId')?.value ?? null);
         },
         error: () => (this.errorMessage = 'Cannot load supplier balances.')
       });
+  }
+
+  onSupplierSearch(query: string): void {
+    this.loadParties(query, false);
   }
 
   openDues(): void {
@@ -519,22 +529,18 @@ export class SupplierPaymentsComponent implements OnInit, OnDestroy {
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
-          this.message = 'Payment recorded.';
-          this.clearProofSelection();
           this.loadParties();
-          this.openDues();
+          this.resetCreateForm();
+          this.message = 'Payment recorded.';
         },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });
   }
 
   private onSupplierChange(supplierId: number | null): void {
-    if (!supplierId) return;
-    const party = this.suppliers.find(s => s.id === Number(supplierId));
-    if (!party || party.balance <= 0) return;
-    const currentAmount = Number(this.form.get('amount')?.value) || 0;
-    if (currentAmount <= 0) {
-      this.form.patchValue({ amount: party.balance }, { emitEvent: false });
-    }
+    const id = supplierId ? Number(supplierId) : null;
+    if (id === this.amountForSupplierId) return;
+    this.amountForSupplierId = id;
+    this.form.patchValue({ amount: 0 }, { emitEvent: false });
   }
 }

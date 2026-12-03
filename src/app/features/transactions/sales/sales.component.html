@@ -13,7 +13,7 @@
         <span class="toolbar-title">Sales / POS</span>
         <input class="form-control txn-list-search" appTxnAutofocus placeholder="Search by {{ documentLabel.toLowerCase() }} # or customer..." [(ngModel)]="search" (keyup.enter)="onSearch()" />
         <button class="btn btn-outline-secondary btn-sm" (click)="onSearch()" [disabled]="loading">Search</button>
-        <button class="btn btn-outline-secondary btn-sm" type="button" (click)="exportList()" [disabled]="!sales.length">Export</button>
+        <button class="btn btn-outline-secondary btn-sm" type="button" (click)="exportList()" [disabled]="exporting || !sales.length">{{ exporting ? 'Exporting…' : 'Export' }}</button>
         <div class="toolbar-actions">
           <button class="btn btn-primary btn-sm" (click)="openCreate()">+ New Sale</button>
         </div>
@@ -114,7 +114,15 @@
         <div class="data-table-wrap">
           <table class="data-table">
             <thead>
-              <tr><th>Product</th><th>SKU</th><th>Qty</th><th>Price</th><th>Total</th><th *ngIf="showProfit">Profit <app-masked-profit></app-masked-profit></th></tr>
+              <tr>
+                <th>Product</th>
+                <th>SKU</th>
+                <th>Qty</th>
+                <th>Price</th>
+                <th *ngIf="showLineDiscount">Disc</th>
+                <th>Total</th>
+                <th *ngIf="showProfit">Profit <app-masked-profit></app-masked-profit></th>
+              </tr>
             </thead>
             <tbody>
               <tr *ngFor="let line of $any(viewDetail['lines'])">
@@ -122,6 +130,10 @@
                 <td>{{ line.sku }}</td>
                 <td>{{ line.quantity }}</td>
                 <td>{{ line.unitPrice | number:'1.2-2' }}</td>
+                <td *ngIf="showLineDiscount" [class.text-danger]="(line.discountAmount || 0) > 0">
+                  <ng-container *ngIf="(line.discountAmount || 0) > 0; else viewLineDiscNone">−{{ line.discountAmount | number:'1.2-2' }}</ng-container>
+                  <ng-template #viewLineDiscNone>—</ng-template>
+                </td>
                 <td>{{ line.lineTotal | number:'1.2-2' }}</td>
                 <td *ngIf="showProfit" class="text-success"><app-masked-profit [value]="line.lineProfit" [showToggle]="false"></app-masked-profit></td>
               </tr>
@@ -207,7 +219,7 @@
                   <button type="button" class="btn btn-outline-warning btn-sm"
                     *ngIf="!editingSaleId"
                     (click)="pauseAndNew()"
-                    [disabled]="saving || filledLineIndices.length === 0"
+                    [disabled]="!canPauseCurrentBill"
                     title="Pause this bill and start a new one">
                     Pause &amp; New
                   </button>
@@ -222,7 +234,9 @@
                   <app-searchable-select formControlName="customerId" txnFocus="customer"
                     [items]="customerSelectOptions" [nullable]="true" nullLabel="Walk-in"
                     [allowCreate]="true" [pendingText]="pendingCustomerName"
+                    [serverFilter]="true"
                     (pendingTextChange)="pendingCustomerName = $event"
+                    (searchChange)="onCustomerSearch($event)"
                     (openChange)="onHeaderSelectOpenChange($event)"
                     (keydown.enter)="onQuickFieldEnter($event, 'customer')" />
                 </div>
@@ -234,8 +248,8 @@
                 <div class="col-6 col-md-3 col-lg-3">
                   <label class="form-label">Location</label>
                   <app-searchable-select formControlName="locationId" txnFocus="location"
-                    [items]="locationSelectOptions" [nullable]="true" nullLabel="Default location"
-                    placeholder="Default location"
+                    [items]="locationSelectOptions" [nullable]="false"
+                    [placeholder]="loadingLookups && !locations.length ? 'Loading location...' : 'Select location'"
                     (openChange)="onHeaderSelectOpenChange($event)"
                     (keydown.enter)="onQuickFieldEnter($event, 'location')" />
                 </div>
@@ -259,6 +273,7 @@
                 [open]="productBrowseOpen"
                 [products]="browseProducts"
                 [searchMode]="productSearchMode"
+                [serialSearchWord]="productSerialSearchWord"
                 [serverFilter]="true"
                 [loading]="productsLoading"
                 priceLabel="Price"
@@ -280,6 +295,7 @@
                       <th class="col-product">Product</th>
                       <th class="col-qty">Qty</th>
                       <th class="col-price">Price</th>
+                      <th class="col-disc" *ngIf="showLineDiscount">{{ lineDiscHeader }}</th>
                       <th class="col-total">Total</th>
                       <th class="col-actions"></th>
                     </tr>
@@ -336,26 +352,49 @@
                                 (mousedown)="$event.preventDefault(); addProductFromPicker(p)">
                                 <span class="product-picker__name">{{ p.productName }}</span>
                                 <span class="product-picker__meta">
-                                  <ng-container *ngIf="p.serialNo">#{{ p.serialNo }} · </ng-container>{{ p.sku }} · Stock {{ p.currentStock }} · {{ p.sellingPrice | number:'1.2-2' }}
+                                  <ng-container *ngIf="p.inventoryLayerId">{{ productPickerMeta(p) }}</ng-container>
+                                  <ng-container *ngIf="!p.inventoryLayerId">
+                                    <ng-container *ngIf="p.serialNo">#{{ p.serialNo }} · </ng-container>{{ p.sku }} · Stock {{ p.currentStock }} · {{ p.sellingPrice | number:'1.2-2' }}
+                                  </ng-container>
                                 </span>
                               </li>
                             </ul>
                           </div>
                         </ng-container>
                         <ng-template #filledProductCell>
-                          <span class="line-product-name">{{ productLabel(lines.at(i).get('productId')?.value) }}</span>
+                          <div class="line-product-filled">
+                            <span class="line-product-name">{{ productLabel(lines.at(i).get('productId')?.value, i) }}</span>
+                            <span class="line-product-cost" *ngIf="showLineCost">{{ linePurchaseCostText(i) }}</span>
+                          </div>
                         </ng-template>
                       </td>
                       <ng-container *ngIf="!isTrailingEmptyRow(i); else trailingQtyPrice">
                         <td class="col-qty">
                           <div class="line-qty-cell">
-                            <input type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="quantity"
-                                   [class.is-invalid]="isLineStockExceeded(i)"
-                                   [attr.data-line-index]="i" data-line-field="quantity"
-                                   autocomplete="off" (input)="onQuantityChanged(i)" (focus)="onLineFocus(i)"
-                                   (keydown)="onLineFieldKeydown($event, i)"
-                                   (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'quantity')"
-                                   (keydown.tab)="onLineTab(i, 'quantity', $event)" />
+                            <div class="line-qty-row">
+                              <select *ngIf="showSaleUnitChooser(i)"
+                                      class="form-select form-select-sm line-unit-select"
+                                      formControlName="saleUnit"
+                                      (change)="onSaleUnitChanged(i)"
+                                      [attr.data-line-index]="i" data-line-field="saleUnit"
+                                      (focus)="onLineFocus(i)"
+                                      (keydown)="onLineFieldKeydown($event, i)"
+                                      (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'saleUnit')"
+                                      (keydown.tab)="onLineTab(i, 'saleUnit', $event)"
+                                      [attr.title]="'Sell as ' + lineSaleUnitLabel(i)">
+                                <option value="piece">Piece</option>
+                                <option value="pack" [disabled]="!lineCanSellPack(i)">Packet</option>
+                                <option value="box" [disabled]="!lineCanSellBox(i)">Box</option>
+                              </select>
+                              <input type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="quantity"
+                                     [class.is-invalid]="isLineStockExceeded(i)"
+                                     [attr.data-line-index]="i" data-line-field="quantity"
+                                     [attr.title]="'Qty in ' + lineSaleUnitLabel(i)"
+                                     autocomplete="off" (input)="onQuantityChanged(i)" (focus)="onLineFocus(i)"
+                                     (keydown)="onLineFieldKeydown($event, i)"
+                                     (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'quantity')"
+                                     (keydown.tab)="onLineTab(i, 'quantity', $event)" />
+                            </div>
                             <span class="line-avl" [class.line-avl--danger]="isLineStockExceeded(i)">
                               {{ isLineStockExceeded(i) ? 'Short!' : 'Avl' }}
                               {{ productStock(lines.at(i).get('productId')?.value) | number:'1.0-2' }}
@@ -365,10 +404,28 @@
                         <td class="col-price">
                           <input type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="unitPrice"
                                  [attr.data-line-index]="i" data-line-field="unitPrice"
-                                 autocomplete="off" (focus)="onLineFocus(i)"
+                                 [attr.title]="'Sell price per ' + lineSaleUnitLabel(i)"
+                                 autocomplete="off" (input)="onLinePriceChanged(i)" (focus)="onLineFocus(i)"
                                  (keydown)="onLineFieldKeydown($event, i)"
                                  (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'unitPrice')"
                                  (keydown.tab)="onLineTab(i, 'unitPrice', $event)" />
+                          <span class="line-unit-hint">sell / {{ lineSaleUnitLabel(i) }}</span>
+                        </td>
+                        <td class="col-disc" *ngIf="showLineDiscount">
+                          <input *ngIf="!isPercentLineDiscount"
+                                 type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="discountAmount"
+                                 [attr.data-line-index]="i" data-line-field="discountAmount"
+                                 autocomplete="off" (input)="onLineDiscountInput(i)" (focus)="onLineFocus(i)"
+                                 (keydown)="onLineFieldKeydown($event, i)"
+                                 (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'discountAmount')"
+                                 (keydown.tab)="onLineTab(i, 'discountAmount', $event)" />
+                          <input *ngIf="isPercentLineDiscount"
+                                 type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="discountPercent"
+                                 [attr.data-line-index]="i" data-line-field="discountAmount"
+                                 autocomplete="off" (input)="onLineDiscountInput(i)" (focus)="onLineFocus(i)"
+                                 (keydown)="onLineFieldKeydown($event, i)"
+                                 (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'discountAmount')"
+                                 (keydown.tab)="onLineTab(i, 'discountAmount', $event)" />
                         </td>
                         <td class="col-total line-total-cell">{{ lineTotal(lines.at(i).value) | number:'1.2-2' }}</td>
                         <td class="col-actions">
@@ -380,6 +437,7 @@
                       <ng-template #trailingQtyPrice>
                         <td class="col-qty line-placeholder-cell">—</td>
                         <td class="col-price line-placeholder-cell">—</td>
+                        <td class="col-disc line-placeholder-cell" *ngIf="showLineDiscount">—</td>
                         <td class="col-total line-placeholder-cell">—</td>
                         <td class="col-actions"></td>
                       </ng-template>
@@ -428,6 +486,7 @@
                 <label class="form-label mb-0" for="sale-discount">Discount</label>
                 <input id="sale-discount" type="number" class="form-control form-control-sm summary-money"
                   formControlName="discountAmount" step="0.01" min="0"
+                  autocomplete="off" inputmode="decimal"
                   data-txn-focus="discount"
                   (keydown)="onDiscountKeydown($event)" />
               </div>
@@ -439,11 +498,18 @@
                 <span>Amount due</span>
                 <span>{{ amountDue | number:'1.2-2' }}</span>
               </div>
+              <div class="summary-row summary-row--profit" *ngIf="showBillProfit">
+                <span>Profit</span>
+                <span [class.text-success]="billProfit >= 0" [class.text-danger]="billProfit < 0">
+                  <app-masked-profit [value]="billProfit"></app-masked-profit>
+                </span>
+              </div>
               <div class="summary-row summary-row--field">
                 <label class="form-label mb-0" for="sale-received">Received</label>
-                <input id="sale-received" type="number" class="form-control form-control-sm summary-money"
+                <input id="sale-received" appMoney type="text" class="form-control form-control-sm summary-money"
                   data-txn-focus="cash-amount"
                   [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
+                  autocomplete="off" inputmode="decimal"
                   step="0.01" min="0" (ngModelChange)="onReceivedChanged()"
                   (keydown)="onReceivedKeydown($event)" />
               </div>
@@ -480,6 +546,12 @@
               <span>Total</span>
               <span>{{ grandTotal | number:'1.2-2' }}</span>
             </div>
+            <div class="summary-row summary-row--profit" *ngIf="showBillProfit">
+              <span>Profit</span>
+              <span [class.text-success]="billProfit >= 0" [class.text-danger]="billProfit < 0">
+                <app-masked-profit [value]="billProfit"></app-masked-profit>
+              </span>
+            </div>
 
             <div class="mt-2 mb-1 fw-semibold small">Payment <span class="text-muted fw-normal">(click Cash/Credit/Partial, or Alt+1/2/3)</span></div>
             <div class="payment-options">
@@ -505,7 +577,7 @@
 
             <div *ngIf="paymentMode === 'cash'" class="mt-2">
               <label class="form-label">Amount received</label>
-              <input type="number" class="form-control" data-txn-focus="cash-amount"
+              <input appMoney type="text" inputmode="decimal" class="form-control" data-txn-focus="cash-amount"
                 [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
                 step="0.01" min="0"
                 (keydown.enter)="onCashAmountEnter($event)" />
@@ -513,7 +585,7 @@
 
             <div *ngIf="paymentMode === 'partial'" class="mt-2">
               <label class="form-label">Amount received now</label>
-              <input type="number" class="form-control" data-txn-focus="partial-amount"
+              <input appMoney type="text" inputmode="decimal" class="form-control" data-txn-focus="partial-amount"
                 [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
                 step="0.01" min="0" [max]="grandTotal"
                 (keydown.enter)="onPartialPayEnter($event)" />
@@ -521,10 +593,9 @@
 
             <div class="mt-2" *ngIf="paymentMode !== 'credit' && paidTotal > 0">
               <label class="form-label">Payment method</label>
-              <app-searchable-select txnFocus="payment-method"
+              <app-searchable-select txnFocus="payment-method" txnEnterAdvance
                 [(ngModel)]="paymentMethodId" [ngModelOptions]="{standalone: true}"
-                [items]="paymentMethodSelectOptions"
-                (keydown.enter)="onPaymentMethodEnter($event)" />
+                [items]="paymentMethodSelectOptions" />
             </div>
 
             <div class="summary-row mt-3" *ngIf="paymentMode !== 'credit'">
@@ -675,8 +746,9 @@
 
       <div class="receipt-preview__body receipt-preview__body--pdf">
         <div *ngIf="pdfReceiptLoading" class="receipt-preview__loading">Preparing PDF…</div>
+        <div *ngIf="!pdfReceiptLoading && pdfReceiptError" class="receipt-preview__loading">{{ pdfReceiptError }}</div>
         <iframe
-          *ngIf="pdfReceiptUrl && !pdfReceiptLoading"
+          *ngIf="pdfReceiptUrl && !pdfReceiptLoading && !pdfReceiptError"
           class="receipt-preview__frame receipt-preview__frame--pdf"
           title="Digital receipt PDF"
           [src]="pdfReceiptUrl">
@@ -692,13 +764,13 @@
           [disabled]="pdfReceiptLoading || !pdfReceiptBlob">
           Download
         </button>
-        <button
-          type="button"
+        <a
           class="btn btn-primary"
-          (click)="sharePdfReceipt()"
-          [disabled]="pdfReceiptLoading || !pdfReceiptBlob || pdfReceiptSharing">
-          {{ pdfReceiptSharing ? 'Sharing…' : 'Share' }}
-        </button>
+          [class.disabled]="pdfReceiptLoading || !pdfReceiptBlob"
+          [attr.href]="pdfReceiptBlob && !pdfReceiptLoading ? whatsappShareHref : null"
+          (click)="onSharePdfClick($event)">
+          Share
+        </a>
       </div>
     </div>
   </div>

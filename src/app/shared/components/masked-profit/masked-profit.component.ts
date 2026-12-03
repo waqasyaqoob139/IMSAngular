@@ -3,7 +3,7 @@ import { Component, Input } from '@angular/core';
 import { ProfitVisibilityService } from '../../../core/services/profit-visibility.service';
 
 /**
- * Shows a profit amount as *** by default, with an eye toggle to reveal.
+ * Shows profit amounts; eye toggle hides or reveals (shared app-wide).
  * Visibility is shared app-wide via ProfitVisibilityService.
  */
 @Component({

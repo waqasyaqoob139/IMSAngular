@@ -126,10 +126,9 @@ export class CustomersComponent implements OnInit {
     req.pipe(finalize(() => (this.saving = false))).subscribe({
       next: () => {
         this.lookupsService.invalidate();
-        this.message = 'Saved.';
-        this.showForm = false;
-        this.editingId = null;
         this.load();
+        this.openCreate();
+        this.message = 'Saved.';
       },
       error: err => (this.errorMessage = err?.error?.message ?? 'Save failed.')
     });

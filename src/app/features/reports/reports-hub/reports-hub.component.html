@@ -25,10 +25,11 @@
   </div>
 
   <div *ngIf="exportMessage" class="alert alert-success py-2">{{ exportMessage }}</div>
+  <div *ngIf="loadError" class="alert alert-danger py-2">{{ loadError }}</div>
 
   <div class="report-workspace__band">
     <div class="report-workspace__toolbar" [class.report-workspace__toolbar--sales]="activeTab === 'sales'">
-      <div class="report-workspace__toolbar-filters">
+      <div class="report-workspace__toolbar-filters" data-enter-search>
         <ng-container *ngIf="activeTab === 'stock'">
           <div class="report-workspace__asof" aria-label="Report date">
             As of <strong>{{ stockAsOfDate | appDate }}</strong>
@@ -51,7 +52,7 @@
             At/below min
           </label>
           <input class="form-control form-control-sm" placeholder="Search product..." [(ngModel)]="search" (keyup.enter)="loadStock()" />
-          <button type="button" class="btn btn-primary btn-sm" (click)="loadStock()" [disabled]="loading">Refresh</button>
+          <button type="button" class="btn btn-primary btn-sm" data-enter-search-button (click)="loadStock()" [disabled]="loading">Refresh</button>
         </ng-container>
 
         <ng-container *ngIf="activeTab !== 'stock'">
@@ -88,8 +89,10 @@
             [items]="customerSelectOptions"
             [nullable]="true"
             [small]="true"
+            [serverFilter]="true"
             nullLabel="All customers"
             placeholder="Customer"
+            (searchChange)="onCustomerSearch($event)"
             (selectionChange)="onCustomerSelected($event)" />
 
           <app-searchable-select
@@ -98,8 +101,10 @@
             [items]="supplierSelectOptions"
             [nullable]="true"
             [small]="true"
+            [serverFilter]="true"
             nullLabel="All suppliers"
             placeholder="Supplier"
+            (searchChange)="onSupplierSearch($event)"
             (selectionChange)="onSupplierSelected($event)" />
 
           <app-searchable-select
@@ -123,6 +128,7 @@
           <button
             type="button"
             class="btn btn-primary btn-sm"
+            data-enter-search-button
             *ngIf="activeTab !== 'sales'"
             (click)="reloadActiveReport()"
             [disabled]="loading">
@@ -161,7 +167,7 @@
 
         <ng-container *ngIf="activeTab === 'stock'">
           <div class="report-kpi">
-            <div class="stat-card stat-card--dense stat-card--primary"><span>Items</span><strong>{{ stockRows.length }}</strong></div>
+            <div class="stat-card stat-card--dense stat-card--primary"><span>Items</span><strong>{{ stockSummary?.itemCount || 0 }}</strong></div>
             <div class="stat-card stat-card--dense"><span>Available</span><strong>{{ stockAvailableTotal | number:'1.0-2' }}</strong></div>
             <div class="stat-card stat-card--dense stat-card--success"><span>Value</span><strong>{{ stockValueTotal | number:'1.2-2' }}</strong></div>
             <div class="stat-card stat-card--dense stat-card--warning" *ngIf="stockView === 'low'"><span>Low</span><strong>{{ stockLowCount }}</strong></div>
@@ -203,9 +209,14 @@
         <button type="button" class="btn btn-outline-primary btn-sm" (click)="exportActivePdf(false)" [disabled]="loading || exporting">
           {{ exporting ? '…' : 'PDF' }}
         </button>
-        <button type="button" class="btn btn-primary btn-sm" (click)="exportActivePdf(true)" [disabled]="loading || exporting" title="Share PDF (WhatsApp)">
+        <a
+          class="btn btn-primary btn-sm"
+          [class.disabled]="loading || exporting"
+          [attr.href]="!loading ? whatsappShareHref : null"
+          title="Open WhatsApp"
+          (click)="onSharePdfClick($event)">
           Share
-        </button>
+        </a>
       </div>
     </div>
   </div>
@@ -451,13 +462,20 @@
               <td class="text-end">{{ stockRateAmount(r) | number:'1.2-2' }}</td>
             </tr>
             <tr class="row-totals" *ngIf="stockRows.length">
-              <td class="text-start">Total</td>
+              <td class="text-start">Total (all pages)</td>
               <td class="text-end">{{ stockAvailableTotal | number:'1.0-2' }}</td>
               <td class="text-end">{{ stockValueTotal | number:'1.2-2' }}</td>
             </tr>
           </tbody>
         </table>
       </div>
+      <app-list-pagination
+        *ngIf="stockPagination.totalCount > stockPagination.pageSize"
+        [pagination]="stockPagination"
+        [loading]="loading"
+        (pageChange)="onStockPageChange($event)"
+        (pageSizeChange)="onStockPageSizeChange($event)">
+      </app-list-pagination>
     </div>
 
     <!-- Expenses -->

@@ -8,6 +8,8 @@ export interface UiDialogOptions {
   severity?: UiDialogSeverity;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** When false, backdrop click and Escape cannot close the dialog. Default true. */
+  dismissible?: boolean;
 }
 
 export interface UiDialogState {
@@ -17,6 +19,7 @@ export interface UiDialogState {
   severity: UiDialogSeverity;
   confirmLabel: string;
   cancelLabel: string;
+  dismissible: boolean;
 }
 
 interface QueuedDialog {
@@ -39,7 +42,8 @@ export class UiDialogService {
       title: options.title ?? this.defaultTitle(options.severity ?? 'info'),
       severity: options.severity ?? 'info',
       confirmLabel: options.confirmLabel ?? 'OK',
-      cancelLabel: ''
+      cancelLabel: '',
+      dismissible: options.dismissible !== false
     }).then(() => undefined);
   }
 
@@ -50,7 +54,8 @@ export class UiDialogService {
       title: options.title ?? 'Please confirm',
       severity: options.severity ?? 'warning',
       confirmLabel: options.confirmLabel ?? 'Confirm',
-      cancelLabel: options.cancelLabel ?? 'Cancel'
+      cancelLabel: options.cancelLabel ?? 'Cancel',
+      dismissible: options.dismissible !== false
     });
   }
 

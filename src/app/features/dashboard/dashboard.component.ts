@@ -41,7 +41,8 @@ interface DashboardData {
   supplierOutstanding: number;
   lowStockCount: number;
   outOfStockCount: number;
-  topSellingProducts: Array<{ productId: number; productName: string; totalQty: number }>;
+  topCustomersToCollect: Array<{ partyId: number; partyName: string; balance: number }>;
+  topSuppliersToPay: Array<{ partyId: number; partyName: string; balance: number }>;
   recentActivityGroups: RecentActivityGroup[];
   lowStockAlertEnabled?: boolean;
 }
@@ -96,7 +97,10 @@ export class DashboardComponent implements OnInit {
   selectedDate = businessTodayIsoDate();
   dashboardLoading = false;
 
-  readonly businessToday = businessTodayIsoDate();
+  /** Open business day (frozen after midnight when KeepBusinessDateUntilRestart is on). */
+  get businessToday(): string {
+    return businessTodayIsoDate();
+  }
 
   readonly quickActions: QuickAction[] = [
     { label: 'New Sale', route: '/transactions/sales', tone: 'indigo', icon: '+', primary: true },
@@ -121,6 +125,33 @@ export class DashboardComponent implements OnInit {
     return this.clientProfile.isSimpleDashboard();
   }
 
+  get isActionsLayout(): boolean {
+    return this.clientProfile.isActionsDashboard();
+  }
+
+  /** Easy home or shop home — same summary dashboard, shop home adds top action buttons. */
+  get isEasyLayout(): boolean {
+    return this.isSimpleLayout || this.isActionsLayout;
+  }
+
+  /** Shop home quick actions (Client B). Demand → low-stock report. */
+  readonly shopActions: Array<{
+    label: string;
+    icon: string;
+    route: string;
+    queryParams?: Record<string, string | boolean>;
+    tone: string;
+  }> = [
+    { label: 'Product', icon: '▣', route: '/masters/products', tone: 'violet' },
+    { label: 'Customer', icon: '◉', route: '/masters/customers', tone: 'emerald' },
+    { label: 'Supplier', icon: '◇', route: '/masters/suppliers', tone: 'coral' },
+    { label: 'Purchase', icon: '↓', route: '/transactions/purchases', tone: 'teal' },
+    { label: 'Sale', icon: '₨', route: '/transactions/sales', tone: 'indigo' },
+    { label: 'Demand', icon: '!', route: '/reports/stock', queryParams: { belowMinimum: true }, tone: 'amber' },
+    { label: 'Backup', icon: '☁', route: '/settings', queryParams: { tab: 'backup' }, tone: 'slate' },
+    { label: 'Advance', icon: '◎', route: '/hr/salary-payments', tone: 'rose' }
+  ];
+
   get greetingName(): string {
     const full = this.auth.currentUser()?.fullName?.trim() || this.auth.currentUser()?.username || '';
     const first = full.split(/\s+/)[0];
@@ -140,10 +171,6 @@ export class DashboardComponent implements OnInit {
   get easyLowStockCount(): number {
     if (!this.lowStockAlertEnabled) return 0;
     return this.data?.lowStockCount ?? 0;
-  }
-
-  get easyTopProducts(): Array<{ productId: number; productName: string; totalQty: number }> {
-    return this.data?.topSellingProducts.slice(0, 5) ?? [];
   }
 
   get cashSharePercent(): number {
@@ -190,7 +217,6 @@ export class DashboardComponent implements OnInit {
   }
 
   get headerDateLabel(): string {
-    if (this.isViewingToday) return formatAppDateLong();
     const d = this.parseSelectedDate();
     return d ? formatAppDateLong(d) : formatAppDate(this.selectedDate);
   }
@@ -206,9 +232,8 @@ export class DashboardComponent implements OnInit {
     return `Profit through ${d.toLocaleDateString('en-PK', { day: 'numeric', month: 'short' })}`;
   }
 
-  get bestSellersMeta(): string {
-    if (this.isViewingToday) return 'Last 30 days';
-    return `30 days ending ${formatAppDate(this.selectedDate)}`;
+  get duesSidebarMeta(): string {
+    return 'Outstanding balances';
   }
 
   get recentActivityHint(): string {
@@ -235,10 +260,12 @@ export class DashboardComponent implements OnInit {
     this.dashboardLoading = true;
     this.errorMessage = '';
 
-    const params: Record<string, string> = {};
-    if (!this.isViewingToday) {
-      params['date'] = this.selectedDate;
-    }
+    // Always send the selected day. When KeepBusinessDateUntilRestart is on, "today"
+    // is the open business day (may be yesterday after midnight); omitting date would
+    // make the API fall back to calendar today and hide those sales.
+    const params: Record<string, string> = {
+      date: this.selectedDate
+    };
 
     this.api
       .get<DashboardData>('/dashboard', params)
@@ -248,9 +275,20 @@ export class DashboardComponent implements OnInit {
       }))
       .subscribe({
         next: res => {
-          this.data = res.data ?? null;
-          if (res.data && typeof res.data.lowStockAlertEnabled === 'boolean') {
-            this.lowStockAlertEnabled = res.data.lowStockAlertEnabled;
+          const raw = res.data as DashboardData & Record<string, unknown>;
+          if (!raw) {
+            this.data = null;
+            return;
+          }
+          this.data = {
+            ...raw,
+            topCustomersToCollect: this.mapPartyBalances(
+              raw.topCustomersToCollect ?? raw['TopCustomersToCollect']
+            ),
+            topSuppliersToPay: this.mapPartyBalances(raw.topSuppliersToPay ?? raw['TopSuppliersToPay'])
+          };
+          if (typeof raw.lowStockAlertEnabled === 'boolean') {
+            this.lowStockAlertEnabled = raw.lowStockAlertEnabled;
           }
           this.buildMetricZones();
         },
@@ -332,12 +370,6 @@ export class DashboardComponent implements OnInit {
     return n === 1 ? '1 bill' : `${n} bills`;
   }
 
-  topProductShare(qty: number): number {
-    const total = this.easyTopProducts.reduce((sum, p) => sum + (Number(p.totalQty) || 0), 0);
-    if (total <= 0) return 0;
-    return Math.round((qty / total) * 100);
-  }
-
   get smartInsights(): DashboardInsight[] {
     if (!this.data) return [];
     const insights: DashboardInsight[] = [];
@@ -392,10 +424,10 @@ export class DashboardComponent implements OnInit {
     return `${negative ? '−' : ''}Rs ${this.formatMoney(value)}`;
   }
 
-  topProductBarWidth(qty: number): number {
-    if (!this.data?.topSellingProducts.length) return 0;
-    const max = Math.max(...this.data.topSellingProducts.map(p => Number(p.totalQty) || 0), 1);
-    return Math.round((qty / max) * 100);
+  partyBalanceBarWidth(balance: number, list: Array<{ balance: number }>): number {
+    if (!list.length) return 0;
+    const max = Math.max(...list.map(p => Number(p.balance) || 0), 1);
+    return Math.round((Math.max(balance, 0) / max) * 100);
   }
 
   activityTypeLabel(group: RecentActivityGroup): string {
@@ -453,7 +485,11 @@ export class DashboardComponent implements OnInit {
     if (Number.isNaN(d.getTime())) return iso;
 
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const open = businessTodayIsoDate();
+    const openParts = open.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const startOfToday = openParts
+      ? new Date(Number(openParts[1]), Number(openParts[2]) - 1, Number(openParts[3]))
+      : new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const startOfThat = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     const dayDiff = Math.round((startOfToday.getTime() - startOfThat.getTime()) / 86_400_000);
 
@@ -510,6 +546,22 @@ export class DashboardComponent implements OnInit {
 
   get hiddenActivityCount(): number {
     return Math.max(0, this.filteredActivityGroups.length - this.visibleActivityGroups.length);
+  }
+
+  private mapPartyBalances(
+    rows: unknown
+  ): Array<{ partyId: number; partyName: string; balance: number }> {
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .map(row => {
+        const r = row as Record<string, unknown>;
+        return {
+          partyId: Number(r['partyId'] ?? r['PartyId'] ?? 0),
+          partyName: String(r['partyName'] ?? r['PartyName'] ?? '').trim(),
+          balance: Number(r['balance'] ?? r['Balance'] ?? 0)
+        };
+      })
+      .filter(r => r.partyId > 0 && r.partyName);
   }
 
   private buildMetricZones(): void {

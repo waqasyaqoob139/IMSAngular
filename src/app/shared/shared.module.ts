@@ -6,6 +6,9 @@ import { DisplayEmptyPipe } from './pipes/display-empty.pipe';
 import { SaveShortcutDirective } from './directives/save-shortcut.directive';
 import { PageNewShortcutDirective } from './directives/page-new-shortcut.directive';
 import { BusyDirective } from './directives/busy.directive';
+import { PlainNumberInputDirective } from './directives/plain-number-input.directive';
+import { MoneyInputDirective } from './directives/money-input.directive';
+import { PageFormKeyboardDirective } from './directives/page-form-keyboard.directive';
 import { SearchableSelectComponent } from './components/searchable-select/searchable-select.component';
 import { ListPaginationComponent } from './components/list-pagination/list-pagination.component';
 import { MaskedProfitComponent } from './components/masked-profit/masked-profit.component';
@@ -27,6 +30,9 @@ import { ReportStatusBadgeComponent } from './components/report-status-badge/rep
     SaveShortcutDirective,
     PageNewShortcutDirective,
     BusyDirective,
+    PlainNumberInputDirective,
+    MoneyInputDirective,
+    PageFormKeyboardDirective,
     SearchableSelectComponent,
     ListPaginationComponent,
     MaskedProfitComponent,
@@ -47,6 +53,9 @@ import { ReportStatusBadgeComponent } from './components/report-status-badge/rep
     SaveShortcutDirective,
     PageNewShortcutDirective,
     BusyDirective,
+    PlainNumberInputDirective,
+    MoneyInputDirective,
+    PageFormKeyboardDirective,
     SearchableSelectComponent,
     ListPaginationComponent,
     MaskedProfitComponent,

@@ -144,6 +144,10 @@
     font-weight: 700;
     color: var(--ims-primary-dark);
   }
+
+  &.summary-row--profit {
+    font-weight: 700;
+  }
 }
 
 .summary-money {
@@ -232,6 +236,34 @@
   &--search {
     overflow: visible;
   }
+}
+
+.line-product-filled {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.line-product-name {
+  font-weight: 600;
+}
+
+.line-product-cost {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: #0f766e;
+  line-height: 1.2;
+}
+
+.line-product-deal {
+  color: #b45309;
+  font-weight: 700;
+}
+
+.line-product-net {
+  color: #0f766e;
+  font-weight: 700;
 }
 
 .line-product-picker {
@@ -331,14 +363,45 @@
   }
 
   .col-qty {
-    width: 5.75rem;
-    max-width: 5.75rem;
+    width: 9.5rem;
+    max-width: 9.5rem;
   }
 
   .line-qty-cell {
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
+  }
+
+  .line-qty-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .line-unit-select {
+    width: 5.15rem;
+    min-width: 5.15rem;
+    max-width: 5.15rem;
+    height: 1.85rem;
+    min-height: 1.85rem;
+    padding: 0.1rem 0.2rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+  }
+
+  .line-qty-row .form-control-sm {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .line-unit-hint {
+    display: block;
+    font-size: 0.625rem;
+    font-weight: 600;
+    color: #0f766e;
+    line-height: 1.15;
+    white-space: nowrap;
   }
 
   .line-avl {
@@ -364,6 +427,24 @@
   .col-price {
     width: 6.5rem;
     max-width: 6.5rem;
+  }
+
+  .col-disc {
+    width: 5.75rem;
+    max-width: 5.75rem;
+  }
+
+  .col-cost {
+    width: 5.25rem;
+    max-width: 5.25rem;
+    text-align: right;
+    color: var(--ims-text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .line-cost-cell {
+    white-space: nowrap;
   }
 
   .col-total {
@@ -407,13 +488,15 @@
   }
 
   .col-qty .form-control-sm,
-  .col-price .form-control-sm {
+  .col-price .form-control-sm,
+  .col-disc .form-control-sm {
     width: 100%;
     max-width: none;
     text-align: right;
   }
 
-  .col-price .form-control-sm {
+  .col-price .form-control-sm,
+  .col-disc .form-control-sm {
     max-width: none;
   }
 
@@ -627,5 +710,47 @@
 
   .sale-form--book .sale-form__scroll {
     overflow: visible;
+  }
+}
+
+/* Comfortable density: make Qty / Price / Disc easier to read and tap */
+:host-context(body.ims-ui-comfortable) {
+  .lines-grid {
+    .col-qty {
+      width: 11rem;
+      max-width: 11rem;
+    }
+
+    .line-unit-select {
+      height: 2.15rem;
+      min-height: 2.15rem;
+      font-size: 0.8rem;
+    }
+
+    .col-price {
+      width: 7.25rem;
+      max-width: 7.25rem;
+    }
+
+    .col-disc {
+      width: 6.5rem;
+      max-width: 6.5rem;
+    }
+
+    .col-cost {
+      width: 5.75rem;
+      max-width: 5.75rem;
+      font-size: 0.9rem;
+    }
+
+    .col-qty .form-control-sm,
+    .col-price .form-control-sm,
+    .col-disc .form-control-sm {
+      min-height: 2.15rem;
+      height: 2.15rem;
+      padding: 0.25rem 0.4rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
   }
 }

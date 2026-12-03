@@ -7,17 +7,11 @@ export const SKIP_GLOBAL_LOADING = new HttpContextToken<boolean>(() => false);
 
 export const globalLoadingInterceptor: HttpInterceptorFn = (req, next) => {
   const loading = inject(GlobalLoadingService);
-  const isTypeahead =
-    req.method === 'GET'
-    && (req.url.includes('/lookups/search') || req.params.has('search'));
-  const isBackgroundGet =
-    req.method === 'GET'
-    && (req.url.includes('/lookups')
-      || req.url.includes('/settings/client-profile')
-      || req.url.includes('/settings/company')
-      || req.url.includes('/settings/app-settings')
-      || req.url.includes('/dashboard'));
-  const shouldTrack = !req.context.get(SKIP_GLOBAL_LOADING) && !isTypeahead && !isBackgroundGet;
+  // Only saves/deletes cover the whole app. Page GETs already have local spinners;
+  // tracking them made every screen feel frozen on a slow shop PC.
+  const isMutation =
+    req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE';
+  const shouldTrack = isMutation && !req.context.get(SKIP_GLOBAL_LOADING);
 
   if (!shouldTrack) return next(req);
 

@@ -103,6 +103,137 @@
   max-width: 6rem;
 }
 
+.packing-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.packing-modal__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.packing-modal__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(56rem, 100%);
+  max-height: min(40rem, calc(100vh - 2rem));
+  background: #fff;
+  border-radius: 0.75rem;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.2);
+  overflow: hidden;
+}
+
+.packing-modal__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1rem 0.4rem;
+
+  h5 {
+    margin: 0;
+  }
+
+  p {
+    margin: 0.25rem 0 0;
+    color: var(--ims-text-muted, #64748b);
+    font-size: 0.8125rem;
+  }
+}
+
+.packing-modal__close {
+  border: 0;
+  background: transparent;
+  font-size: 1.5rem;
+  line-height: 1;
+  color: #64748b;
+}
+
+.packing-modal__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem 0.75rem;
+
+  .form-control {
+    flex: 1 1 12rem;
+    min-width: 10rem;
+  }
+}
+
+.packing-modal__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.packing-modal__count,
+.packing-modal__error {
+  font-size: 0.8125rem;
+}
+
+.packing-modal__error {
+  margin: 0 1rem 0.5rem;
+  color: #b91c1c;
+}
+
+.packing-modal__table {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--ims-border, #e2e8f0);
+}
+
+.packing-grid {
+  th:nth-child(n + 2),
+  td:nth-child(n + 2) {
+    width: 8.5rem;
+    text-align: right;
+  }
+
+  input {
+    text-align: right;
+  }
+}
+
+.packing-grid__name {
+  font-weight: 600;
+}
+
+.packing-grid__total {
+  font-variant-numeric: tabular-nums;
+  color: var(--ims-primary-dark, #0f4c81);
+  font-weight: 700;
+}
+
+.packing-grid__changed td {
+  background: #f0fdf4;
+}
+
+.packing-modal__foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--ims-border, #e2e8f0);
+
+  .btn + .btn {
+    margin-left: 0.5rem;
+  }
+}
+
 .page-header-actions {
   display: flex;
   gap: 0.5rem;

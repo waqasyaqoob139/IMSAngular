@@ -66,6 +66,8 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
   loadingProof = false;
   proofViewerOpen = false;
   private readonly destroy$ = new Subject<void>();
+  /** Customer the amount box belongs to. A new customer clears the amount. */
+  private amountForCustomerId: number | null = null;
   private readonly maxProofBytes = 5 * 1024 * 1024;
   private readonly allowedProofTypes = new Set([
     'image/jpeg',
@@ -387,8 +389,8 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
       });
   }
 
-  loadParties(): void {
-    this.loadingParties = true;
+  loadParties(search = '', showLoading = true): void {
+    if (showLoading) this.loadingParties = true;
     this.api
       .get<
         PaginatedList<{
@@ -399,24 +401,32 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
           currentBalance: number;
         }>
       >('/customer-payments/parties', {
-        pageSize: ListPagination.masterLookupPageSize
+        pageSize: ListPagination.pickerBrowsePageSize,
+        search: search.trim() || undefined
       })
       .pipe(finalize(() => (this.loadingParties = false)))
       .subscribe({
         next: res => {
-          this.customers = (res.data?.items ?? [])
-            .map(c => ({
-              id: c.customerId,
-              name: c.customerName,
-              phone: c.phone ?? null,
-              balance: Number(c.currentBalance ?? 0),
-              openingBalance: Number(c.openingBalance ?? 0)
-            }))
-            .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
+          const incoming = (res.data?.items ?? []).map(c => ({
+            id: c.customerId,
+            name: c.customerName,
+            phone: c.phone ?? null,
+            balance: Number(c.currentBalance ?? 0),
+            openingBalance: Number(c.openingBalance ?? 0)
+          }));
+          const selectedId = Number(this.form.get('customerId')?.value || 0);
+          const kept = selectedId ? this.customers.filter(c => c.id === selectedId) : [];
+          const map = new Map(incoming.map(c => [c.id, c]));
+          for (const k of kept) if (!map.has(k.id)) map.set(k.id, k);
+          this.customers = [...map.values()].sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
           this.onCustomerChange(this.form.get('customerId')?.value ?? null);
         },
         error: () => (this.errorMessage = 'Cannot load customer balances.')
       });
+  }
+
+  onCustomerSearch(query: string): void {
+    this.loadParties(query, false);
   }
 
   openDues(): void {
@@ -520,22 +530,18 @@ export class CustomerPaymentsComponent implements OnInit, OnDestroy {
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
-          this.message = 'Payment recorded.';
-          this.clearProofSelection();
           this.loadParties();
-          this.openDues();
+          this.resetCreateForm();
+          this.message = 'Payment recorded.';
         },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });
   }
 
   private onCustomerChange(customerId: number | null): void {
-    if (!customerId) return;
-    const party = this.customers.find(c => c.id === Number(customerId));
-    if (!party || party.balance <= 0) return;
-    const currentAmount = Number(this.form.get('amount')?.value) || 0;
-    if (currentAmount <= 0) {
-      this.form.patchValue({ amount: party.balance }, { emitEvent: false });
-    }
+    const id = customerId ? Number(customerId) : null;
+    if (id === this.amountForCustomerId) return;
+    this.amountForCustomerId = id;
+    this.form.patchValue({ amount: 0 }, { emitEvent: false });
   }
 }

@@ -1,9 +1,14 @@
-<div class="dashboard" [class.dashboard--simple]="isSimpleLayout" [class.dashboard--full]="!isSimpleLayout" [class.dashboard--figures-hidden]="!figuresVisible">
+<div class="dashboard" data-skip-page-autofocus
+  [class.dashboard--simple]="isEasyLayout"
+  [class.dashboard--full]="!isEasyLayout"
+  [class.dashboard--actions]="isActionsLayout"
+  [class.dashboard--figures-hidden]="!figuresVisible">
+
   <!-- Top bar -->
   <header class="dash-top">
     <div class="dash-top__info">
       <div class="dash-top__title-row">
-        <h1 class="dash-top__title">{{ isSimpleLayout ? 'Today' : 'Business overview' }}</h1>
+        <h1 class="dash-top__title">{{ isEasyLayout ? (isActionsLayout ? greeting : 'Today') : 'Business overview' }}</h1>
         <button
           type="button"
           class="dash-figures-toggle"
@@ -24,7 +29,7 @@
       </div>
       <p class="dash-top__date">{{ headerDateLabel }}</p>
     </div>
-    <div class="dash-top__actions" *ngIf="!isSimpleLayout">
+    <div class="dash-top__actions" *ngIf="!isEasyLayout">
       <a
         *ngFor="let action of quickActions"
         class="dash-btn"
@@ -35,6 +40,18 @@
       </a>
     </div>
   </header>
+
+  <nav class="shop-actions shop-actions--bar" *ngIf="isActionsLayout" aria-label="Shop shortcuts">
+    <a
+      *ngFor="let action of shopActions"
+      class="shop-actions__btn"
+      [ngClass]="'shop-actions__btn--' + action.tone"
+      [routerLink]="action.route"
+      [queryParams]="action.queryParams || null">
+      <span class="shop-actions__icon" aria-hidden="true">{{ action.icon }}</span>
+      <span class="shop-actions__label">{{ action.label }}</span>
+    </a>
+  </nav>
 
   <div *ngIf="loading" class="dash-loading">
     <div class="dash-loading__zones"></div>
@@ -55,7 +72,7 @@
         <div class="dash-highlight__main">
           <div class="dash-highlight__head">
             <span class="dash-highlight__label">{{ salesHighlightLabel }}</span>
-            <div class="dash-date-picker" *ngIf="!isSimpleLayout">
+            <div class="dash-date-picker" *ngIf="!isEasyLayout">
               <label class="visually-hidden" for="dash-date">View date</label>
               <app-date-picker
                 id="dash-date"
@@ -98,7 +115,7 @@
 
     <!-- Quick stats -->
     <section class="dash-glance mb-2">
-      <ng-container *ngIf="!isSimpleLayout; else easyGlance">
+      <ng-container *ngIf="!isEasyLayout; else easyGlance">
         <a class="dash-glance__item dash-glance__item--link" *ngFor="let stat of glanceStats"
           [class]="'dash-glance__item dash-glance__item--link dash-glance__item--' + stat.tone"
           [routerLink]="stat.route">
@@ -123,7 +140,7 @@
     </section>
 
     <!-- Inventory signals -->
-    <section class="dash-smart mb-2" *ngIf="!isSimpleLayout">
+    <section class="dash-smart mb-2" *ngIf="!isEasyLayout">
       <div class="dash-smart__head">
         <span class="dash-smart__spark">✦</span>
         <div>
@@ -154,7 +171,7 @@
 
     <!-- Activity -->
     <section class="row g-2">
-      <div class="col-lg-7" *ngIf="!isSimpleLayout">
+      <div class="col-lg-7" *ngIf="!isEasyLayout">
         <div class="activity-card">
           <div class="activity-card__head">
             <div>
@@ -219,34 +236,83 @@
         </div>
       </div>
 
-      <div [class]="isSimpleLayout ? 'col-12' : 'col-lg-5'">
-        <div class="activity-card h-100">
-          <div class="activity-card__head">
-            <h2 class="activity-card__title">Best sellers</h2>
-            <span class="activity-card__meta">{{ bestSellersMeta }}</span>
-          </div>
-          <div class="top-list" *ngIf="data.topSellingProducts.length; else noTop">
-            <div
-              class="top-list__item"
-              *ngFor="let p of data.topSellingProducts; let i = index"
-              [class.rank-1]="i === 0"
-              [class.rank-2]="i === 1"
-              [class.rank-3]="i === 2">
-              <span class="top-list__rank">{{ i + 1 }}</span>
-              <div class="top-list__body">
-                <div class="top-list__row">
-                  <span class="top-list__name">{{ p.productName }}</span>
-                  <span class="top-list__qty">{{ p.totalQty | number:'1.0-2' }} pcs</span>
+      <div [class]="isEasyLayout ? 'col-12' : 'col-lg-5'">
+        <div class="row g-2 dash-dues-row">
+          <div class="col-6">
+          <div class="activity-card h-100">
+            <div class="activity-card__head">
+              <h2 class="activity-card__title">Top customers to collect</h2>
+              <span class="activity-card__meta">{{ duesSidebarMeta }}</span>
+            </div>
+            <div class="top-list" *ngIf="data.topCustomersToCollect.length; else noCollect">
+              <a
+                class="top-list__item top-list__item--link"
+                *ngFor="let c of data.topCustomersToCollect; let i = index"
+                [class.rank-1]="i === 0"
+                [class.rank-2]="i === 1"
+                [class.rank-3]="i === 2"
+                [routerLink]="['/transactions/customer-payments']"
+                [queryParams]="{ view: 'create', customerId: c.partyId }">
+                <span class="top-list__rank">{{ i + 1 }}</span>
+                <div class="top-list__body">
+                  <div class="top-list__row">
+                    <span class="top-list__name">{{ c.partyName }}</span>
+                    <span class="top-list__qty">{{ displayMoneyLabel(c.balance) }}</span>
+                  </div>
+                  <div class="top-list__bar top-list__bar--collect">
+                    <div
+                      class="top-list__fill"
+                      [style.width.%]="partyBalanceBarWidth(c.balance, data.topCustomersToCollect)"></div>
+                  </div>
                 </div>
-                <div class="top-list__bar">
-                  <div class="top-list__fill" [style.width.%]="topProductBarWidth(p.totalQty)"></div>
-                </div>
-              </div>
+              </a>
+            </div>
+            <ng-template #noCollect>
+              <p class="activity-empty">No customer dues right now.</p>
+            </ng-template>
+            <div class="activity-feed__footer" *ngIf="data.topCustomersToCollect.length">
+              <a class="activity-feed__link" routerLink="/transactions/customer-payments">Collect →</a>
             </div>
           </div>
-          <ng-template #noTop>
-            <p class="activity-empty">No sales data yet.</p>
-          </ng-template>
+          </div>
+
+          <div class="col-6">
+          <div class="activity-card h-100">
+            <div class="activity-card__head">
+              <h2 class="activity-card__title">Top suppliers to pay</h2>
+              <span class="activity-card__meta">{{ duesSidebarMeta }}</span>
+            </div>
+            <div class="top-list" *ngIf="data.topSuppliersToPay.length; else noPay">
+              <a
+                class="top-list__item top-list__item--link"
+                *ngFor="let s of data.topSuppliersToPay; let i = index"
+                [class.rank-1]="i === 0"
+                [class.rank-2]="i === 1"
+                [class.rank-3]="i === 2"
+                [routerLink]="['/transactions/supplier-payments']"
+                [queryParams]="{ view: 'create', supplierId: s.partyId }">
+                <span class="top-list__rank">{{ i + 1 }}</span>
+                <div class="top-list__body">
+                  <div class="top-list__row">
+                    <span class="top-list__name">{{ s.partyName }}</span>
+                    <span class="top-list__qty">{{ displayMoneyLabel(s.balance) }}</span>
+                  </div>
+                  <div class="top-list__bar top-list__bar--pay">
+                    <div
+                      class="top-list__fill"
+                      [style.width.%]="partyBalanceBarWidth(s.balance, data.topSuppliersToPay)"></div>
+                  </div>
+                </div>
+              </a>
+            </div>
+            <ng-template #noPay>
+              <p class="activity-empty">No supplier dues right now.</p>
+            </ng-template>
+            <div class="activity-feed__footer" *ngIf="data.topSuppliersToPay.length">
+              <a class="activity-feed__link" routerLink="/transactions/supplier-payments">Pay →</a>
+            </div>
+          </div>
+          </div>
         </div>
       </div>
     </section>

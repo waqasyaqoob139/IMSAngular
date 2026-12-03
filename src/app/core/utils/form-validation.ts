@@ -25,6 +25,8 @@ const FIELD_LABELS: Record<string, string> = {
   customerName: 'Customer name',
   supplierName: 'Supplier name',
   productName: 'Product name',
+  piecesPerPack: 'Pieces / packet',
+  packsPerBox: 'Packets / box',
   categoryName: 'Category name',
   brandName: 'Brand name',
   unitName: 'Unit name',

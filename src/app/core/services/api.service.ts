@@ -1,17 +1,30 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { environment } from '../../../environments/environment';
 import { ApiResponse } from '../models/api.models';
+import { SKIP_GLOBAL_LOADING } from '../interceptors/global-loading.interceptor';
+import { ApiConfigService } from './api-config.service';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
-  private readonly baseUrl = environment.apiUrl;
+  constructor(
+    private http: HttpClient,
+    private apiConfig: ApiConfigService
+  ) {}
 
-  constructor(private http: HttpClient) {}
+  private get baseUrl(): string {
+    return this.apiConfig.apiUrl;
+  }
 
-  get<T>(url: string, params?: Record<string, string | number | boolean | undefined>): Observable<ApiResponse<T>> {
-    return this.http.get<ApiResponse<T>>(`${this.baseUrl}${url}`, { params: this.cleanParams(params) });
+  get<T>(
+    url: string,
+    params?: Record<string, string | number | boolean | undefined>,
+    options?: { skipGlobalLoading?: boolean }
+  ): Observable<ApiResponse<T>> {
+    return this.http.get<ApiResponse<T>>(`${this.baseUrl}${url}`, {
+      params: this.cleanParams(params),
+      context: options?.skipGlobalLoading ? new HttpContext().set(SKIP_GLOBAL_LOADING, true) : undefined
+    });
   }
 
   post<T>(url: string, body: unknown): Observable<ApiResponse<T>> {

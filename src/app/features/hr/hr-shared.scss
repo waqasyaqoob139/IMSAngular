@@ -54,6 +54,45 @@
   .info { flex: 1 1 12rem; font-size: 0.875rem; strong { display: block; } span { color: var(--ims-text-muted); font-size: 0.8rem; } }
   .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 }
+.hr-easy-card {
+  background: var(--ims-surface, #fff);
+  border: 1px solid var(--ims-border-strong);
+  border-radius: var(--ims-radius, 8px);
+  padding: 1.15rem 1.25rem 0.25rem;
+  margin-bottom: 1.25rem;
+
+  h5 { margin: 0; font-size: 1.05rem; }
+
+  .form-label {
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin-bottom: 0.35rem;
+  }
+}
+
+.hr-easy-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+  margin: 0.7rem 0 1rem;
+  font-size: 0.85rem;
+  color: var(--ims-text-muted);
+
+  span { display: inline-flex; align-items: center; gap: 0.35rem; }
+
+  b {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 999px;
+    background: var(--ims-primary);
+    color: #fff;
+    font-size: 0.75rem;
+  }
+}
+
 .hr-period-preview {
   background: var(--ims-surface); border: 1px dashed var(--ims-border-strong); border-radius: var(--ims-radius);
   padding: 0.65rem 0.85rem; font-size: 0.875rem; color: var(--ims-text-muted);

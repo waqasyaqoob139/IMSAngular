@@ -1,6 +1,12 @@
 .adjustment-lines-table {
   table-layout: fixed;
-  min-width: 720px;
+  min-width: 72rem;
+
+  thead th {
+    white-space: nowrap;
+    letter-spacing: 0;
+    vertical-align: middle;
+  }
 
   .col-product {
     width: 48%;
@@ -8,21 +14,20 @@
   }
 
   .col-system-stock {
-    width: 8rem;
+    width: 13.5rem;
     text-align: right;
     white-space: nowrap;
   }
 
   .col-physical {
-    width: 9rem;
+    width: 8.5rem;
+    white-space: nowrap;
   }
 
-  .col-cost {
-    width: 8rem;
-  }
-
-  .col-notes {
-    width: auto;
+  .col-cost,
+  .col-retail {
+    width: 8.5rem;
+    white-space: nowrap;
   }
 
   .col-actions {
@@ -45,7 +50,8 @@
 
   app-searchable-select {
     display: block;
-    min-width: 14rem;
+    min-width: 0;
+    max-width: 100%;
   }
 }
 
@@ -157,30 +163,6 @@
   font-size: 0.71rem;
   font-weight: 650;
   text-transform: uppercase;
-}
-
-.adjustment-reason {
-  margin-top: 0.85rem;
-  padding: 0.8rem 0.9rem;
-  color: #1e293b;
-  border-radius: 0.65rem;
-  background: rgba(255, 255, 255, 0.94);
-
-  span {
-    display: block;
-    margin-bottom: 0.2rem;
-    color: #64748b;
-    font-size: 0.69rem;
-    font-weight: 750;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  p {
-    margin: 0;
-    font-size: 0.88rem;
-    line-height: 1.45;
-  }
 }
 
 .adjustment-audit-card,
@@ -427,12 +409,6 @@
     color: #991b1b;
     background: #fee2e2;
   }
-}
-
-.adjustment-line-notes {
-  max-width: 15rem;
-  color: #64748b;
-  font-size: 0.8rem;
 }
 
 @media (max-width: 900px) {

@@ -56,6 +56,8 @@
               <td class="col-actions">
                 <app-action-icon-button icon="view" label="View purchase" (activated)="openView(p)" />
                 <app-action-icon-button class="ms-1" icon="edit" label="Edit purchase" (activated)="openEdit(p)" />
+                <app-action-icon-button class="ms-1" icon="delete" variant="danger" label="Delete purchase"
+                  (activated)="deletePurchaseFromList(p)" />
               </td>
             </tr>
           </tbody>
@@ -79,6 +81,8 @@
         <div class="toolbar-actions">
           <app-action-icon-button icon="edit" variant="secondary" label="Edit purchase"
             (activated)="openEditFromView()" *ngIf="viewDetail" />
+          <app-action-icon-button icon="delete" variant="danger" label="Delete purchase"
+            (activated)="deletePurchaseFromView()" *ngIf="viewDetail" />
           <app-action-icon-button icon="share" variant="primary" label="Share PDF / WhatsApp"
             (activated)="shareViewDigital()" *ngIf="viewDetail" />
           <app-action-icon-button icon="print" variant="secondary" label="Print purchase"
@@ -106,14 +110,32 @@
         <div class="data-table-wrap">
           <table class="data-table">
             <thead>
-              <tr><th>Product</th><th>SKU</th><th>Qty</th><th>Cost</th><th>Total</th></tr>
+              <tr>
+                <th>Product</th>
+                <th>SKU</th>
+                <th>{{ showTpExtraDiscount ? 'Qty (box)' : 'Qty' }}</th>
+                <th>Cost</th>
+                <th *ngIf="showTpExtraDiscount">Packet</th>
+                <th *ngIf="showTpExtraDiscount">Piece</th>
+                <th *ngIf="showTpExtraDiscount">Retail</th>
+                <th>Total</th>
+              </tr>
             </thead>
             <tbody>
               <tr *ngFor="let line of $any(viewDetail['lines'])">
                 <td>{{ line.productName }}</td>
                 <td>{{ line.sku }}</td>
-                <td>{{ line.quantity }}</td>
-                <td>{{ line.unitCost | number:'1.2-2' }}</td>
+                <td>
+                  <ng-container *ngIf="(line.packSize || 1) > 1; else viewPieceQty">
+                    {{ (line.boxQuantity || (line.quantity / line.packSize)) | number:'1.0-2' }} box
+                    <span class="text-muted">({{ line.quantity | number:'1.0-2' }} pcs)</span>
+                  </ng-container>
+                  <ng-template #viewPieceQty>{{ line.quantity }}</ng-template>
+                </td>
+                <td>{{ (line.boxCost || line.unitCost) | number:'1.2-2' }}</td>
+                <td *ngIf="showTpExtraDiscount">{{ line.packsPerBox || 1 }}</td>
+                <td *ngIf="showTpExtraDiscount">{{ line.piecesPerPack || ((line.packSize || 1) > 1 ? line.packSize : 1) }}</td>
+                <td *ngIf="showTpExtraDiscount">{{ (line.retailPrice || 0) | number:'1.2-2' }}</td>
                 <td>{{ line.lineTotal | number:'1.2-2' }}</td>
               </tr>
             </tbody>
@@ -135,25 +157,24 @@
           </div>
         </div>
 
-        <div class="purchase-document" *ngIf="viewDetail['hasAttachmentDocument']">
+        <div class="purchase-document" *ngIf="viewDetail['hasAttachmentDocument'] || viewDocuments.length">
           <div class="purchase-document__head">
             <div>
-              <span class="section-label">Purchase document</span>
-              <small *ngIf="viewDetail['attachmentFileName']">{{ viewDetail['attachmentFileName'] }}</small>
+              <span class="section-label">Purchase bill</span>
+              <small>{{ viewDocuments.length || 1 }} page{{ (viewDocuments.length || 1) === 1 ? '' : 's' }}</small>
             </div>
-            <a *ngIf="viewDocumentUrl" class="btn btn-sm btn-outline-primary"
-              [href]="viewDocumentUrl" target="_blank" rel="noopener">
-              Open document
-            </a>
           </div>
-          <div *ngIf="loadingDocument" class="loading-row">Loading document...</div>
-          <img *ngIf="!loadingDocument && viewDocumentUrl && viewDocumentIsImage"
-            class="purchase-document__preview"
-            [src]="viewDocumentUrl"
-            [alt]="$any(viewDetail['attachmentFileName']) || 'Purchase document'" />
-          <div *ngIf="!loadingDocument && viewDocumentUrl && !viewDocumentIsImage"
-            class="purchase-document__pdf">
-            PDF document attached. Use “Open document” to view it.
+          <div *ngIf="loadingDocument" class="loading-row">Loading bill pages...</div>
+          <div class="purchase-document__pages" *ngIf="!loadingDocument && viewDocuments.length">
+            <button
+              type="button"
+              class="purchase-document__page"
+              *ngFor="let doc of viewDocuments; let i = index"
+              (click)="openPurchaseDocument(doc)">
+              <img *ngIf="doc.isImage" [src]="doc.url" [alt]="doc.fileName" />
+              <div *ngIf="!doc.isImage" class="purchase-document__pdf">PDF</div>
+              <small>Page {{ i + 1 }} · {{ doc.fileName }}</small>
+            </button>
           </div>
         </div>
       </div>
@@ -220,9 +241,14 @@
                   <button type="button" class="btn btn-outline-warning btn-sm"
                     *ngIf="!editingPurchaseId"
                     (click)="pauseAndNew()"
-                    [disabled]="saving || filledLineIndices.length === 0"
+                    [disabled]="!canPauseCurrentBill"
                     title="Pause this bill and start a new one">
                     Pause &amp; New
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm"
+                    (click)="openLastPurchaseCatalog()" [disabled]="saving"
+                    title="Last purchase rate, packet, piece, supplier and date per product">
+                    Last purchase rates
                   </button>
                   <button type="button" class="btn btn-outline-secondary btn-sm" (click)="openList()" [disabled]="saving">Purchases List</button>
                 </div>
@@ -235,9 +261,11 @@
                   <app-searchable-select formControlName="supplierId" txnFocus="supplier"
                     [items]="supplierSelectOptions" placeholder="Choose supplier..."
                     [allowCreate]="true" [pendingText]="pendingSupplierName"
+                    [serverFilter]="true"
                     (pendingTextChange)="pendingSupplierName = $event"
+                    (searchChange)="onSupplierSearch($event)"
                     (openChange)="onHeaderSelectOpenChange($event)"
-                    [disabled]="loadingLookups" (keydown.enter)="onQuickFieldEnter($event, 'supplier')" />
+                    (keydown.enter)="onQuickFieldEnter($event, 'supplier')" />
                 </div>
                 <div class="col-6 col-md-2 col-lg-2">
                   <label class="form-label">Date <span class="text-danger">*</span></label>
@@ -249,32 +277,40 @@
                   <app-searchable-select formControlName="locationId" txnFocus="location"
                     [items]="locationSelectOptions" placeholder="Use default"
                     (openChange)="onHeaderSelectOpenChange($event)"
-                    [disabled]="loadingLookups" (keydown.enter)="onQuickFieldEnter($event, 'location')" />
+                    (keydown.enter)="onQuickFieldEnter($event, 'location')" />
                 </div>
                 <div class="col-12 col-md-3 col-lg-3">
                   <label class="form-label">Notes</label>
                   <input class="form-control" formControlName="remarks" data-txn-focus="remarks" placeholder="Optional"
                     (keydown.enter)="onQuickFieldEnter($event, 'remarks')" />
                 </div>
-                <div class="col-6 col-md-2 col-lg-2 purchase-document-field">
-                  <label class="form-label">Document <span class="text-muted">(optional)</span></label>
+                <div class="col-12 col-md-3 col-lg-3 purchase-document-field">
+                  <label class="form-label">Bill pages <span class="text-muted">(optional)</span></label>
                   <input
                     #documentInput
                     type="file"
                     class="d-none"
+                    multiple
                     accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,.jpg,.jpeg,.png,.webp,.gif,.pdf"
                     (change)="onDocumentSelected($event)"
                     [disabled]="saving" />
                   <div class="purchase-upload-inline">
                     <button type="button" class="btn btn-outline-secondary btn-sm"
                       (click)="documentInput.click()" [disabled]="saving"
-                      title="JPG, PNG, WEBP, GIF, or PDF — max 5 MB">
-                      <span>{{ documentFile?.name || (editingPurchaseId && editingHadAttachment ? 'Replace…' : 'Attach') }}</span>
+                      title="JPG, PNG, WEBP, GIF, or PDF — max 5 MB each, up to 10 pages">
+                      <span>{{ documentAttachLabel }}</span>
                     </button>
-                    <button *ngIf="documentFile" type="button" class="purchase-upload-inline__remove"
+                    <button *ngIf="documentFiles.length" type="button" class="purchase-upload-inline__remove"
                       (click)="clearDocumentSelection(documentInput)" [disabled]="saving"
-                      aria-label="Remove purchase document" title="Remove document">×</button>
+                      aria-label="Remove selected bill pages" title="Remove selected pages">×</button>
                   </div>
+                  <ul class="purchase-upload-files" *ngIf="documentFiles.length">
+                    <li *ngFor="let file of documentFiles; let i = index">
+                      <span [title]="file.name">{{ file.name }}</span>
+                      <button type="button" (click)="removeDocumentFile(i, documentInput)" [disabled]="saving"
+                        aria-label="Remove page">×</button>
+                    </li>
+                  </ul>
                 </div>
               </div>
             </div>
@@ -286,6 +322,7 @@
                 [open]="productBrowseOpen"
                 [products]="browseProducts"
                 [searchMode]="productSearchMode"
+                [serialSearchWord]="productSerialSearchWord"
                 [serverFilter]="true"
                 [loading]="productsLoading"
                 priceLabel="Cost"
@@ -305,8 +342,11 @@
                     <tr>
                       <th class="col-num">#</th>
                       <th class="col-product">Product</th>
-                      <th class="col-qty">Qty</th>
+                      <th class="col-qty">{{ showTpExtraDiscount ? 'Qty (box)' : 'Qty' }}</th>
                       <th class="col-cost">Cost</th>
+                      <th class="col-tp" *ngIf="showTpExtraDiscount">Packet</th>
+                      <th class="col-extra" *ngIf="showTpExtraDiscount">Piece</th>
+                      <th class="col-retail" *ngIf="showTpExtraDiscount">Retail / box</th>
                       <th class="col-total">Total</th>
                       <th class="col-actions"></th>
                     </tr>
@@ -382,13 +422,20 @@
                           </div>
                         </ng-container>
                         <ng-template #filledProductCell>
-                          <span class="line-product-name">{{ productLabel(lines.at(i).get('productId')?.value) }}</span>
+                          <div class="line-product-filled">
+                            <span class="line-product-name">{{ productLabel(lines.at(i).get('productId')?.value) }}</span>
+                            <span class="line-pack-hint" *ngIf="isLinePacked(i)"
+                              [attr.title]="linePackHintText(i)">
+                              {{ linePackHintText(i) }}
+                            </span>
+                          </div>
                         </ng-template>
                       </td>
                       <ng-container *ngIf="!isTrailingEmptyRow(i); else trailingQtyCost">
                         <td class="col-qty">
                           <input type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="quantity"
                                  [attr.data-line-index]="i" data-line-field="quantity"
+                                 [attr.title]="isLinePacked(i) ? linePackHintText(i) : null"
                                  autocomplete="off" (input)="onQuantityChanged(i)" (focus)="onLineFocus(i)"
                                  (keydown)="onLineFieldKeydown($event, i)"
                                  (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'quantity')"
@@ -397,12 +444,55 @@
                         <td class="col-cost">
                           <input type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="unitCost"
                                  [attr.data-line-index]="i" data-line-field="unitCost"
+                                 [attr.title]="isLinePacked(i) ? 'Cost per box' : 'Cost per piece'"
                                  autocomplete="off" (focus)="onLineFocus(i)"
+                                 (input)="onUnitCostChanged(i)"
                                  (keydown)="onLineFieldKeydown($event, i)"
                                  (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'unitCost')"
                                  (keydown.tab)="onLineTab(i, 'unitCost', $event)" />
                         </td>
-                        <td class="col-total line-total-cell">{{ lineTotal(lines.at(i).value) | number:'1.2-2' }}</td>
+                        <td class="col-tp" *ngIf="showTpExtraDiscount">
+                          <input type="text" inputmode="numeric" class="form-control form-control-sm" formControlName="packsPerBox"
+                                 [attr.data-line-index]="i" data-line-field="packsPerBox"
+                                 title="Packets in one box. Example: 20 or 30"
+                                 autocomplete="off" (focus)="onLineFocus(i)"
+                                 (input)="onPackingInput(i)"
+                                 (blur)="onPackingChanged(i)"
+                                 (keydown)="onLineFieldKeydown($event, i)"
+                                 (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'packsPerBox')"
+                                 (keydown.tab)="onLineTab(i, 'packsPerBox', $event)" />
+                        </td>
+                        <td class="col-extra" *ngIf="showTpExtraDiscount">
+                          <input type="text" inputmode="numeric" class="form-control form-control-sm" formControlName="piecesPerPack"
+                                 [attr.data-line-index]="i" data-line-field="piecesPerPack"
+                                 title="Pieces in one packet"
+                                 autocomplete="off" (focus)="onLineFocus(i)"
+                                 (input)="onPackingInput(i)"
+                                 (blur)="onPackingChanged(i)"
+                                 (keydown)="onLineFieldKeydown($event, i)"
+                                 (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'piecesPerPack')"
+                                 (keydown.tab)="onLineTab(i, 'piecesPerPack', $event)" />
+                        </td>
+                        <td class="col-retail" *ngIf="showTpExtraDiscount">
+                          <input type="text" inputmode="decimal" class="form-control form-control-sm" formControlName="retailPrice"
+                                 [attr.data-line-index]="i" data-line-field="retailPrice"
+                                 [attr.title]="isLinePacked(i) ? 'Sell price of one box' : 'Sell price of one piece'"
+                                 autocomplete="off" (focus)="onLineFocus(i)"
+                                 (keydown)="onLineFieldKeydown($event, i)"
+                                 (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'retailPrice')"
+                                 (keydown.tab)="onLineTab(i, 'retailPrice', $event)" />
+                        </td>
+                        <td class="col-total">
+                          <input type="text" inputmode="decimal" class="form-control form-control-sm"
+                                 formControlName="lineTotalAmount"
+                                 [attr.data-line-index]="i" data-line-field="lineTotalAmount"
+                                 title="Line total — Cost becomes Total ÷ Qty"
+                                 autocomplete="off" (focus)="onLineFocus(i)"
+                                 (input)="onLineTotalChanged(i)"
+                                 (keydown)="onLineFieldKeydown($event, i)"
+                                 (keydown.enter)="$event.preventDefault(); onLineEnter(i, 'lineTotalAmount')"
+                                 (keydown.tab)="onLineTab(i, 'lineTotalAmount', $event)" />
+                        </td>
                         <td class="col-actions">
                           <app-action-icon-button icon="remove" variant="danger" [tabIndex]="-1"
                             [label]="'Remove line ' + (i + 1)" [disabled]="!canRemoveLine(i)"
@@ -412,6 +502,9 @@
                       <ng-template #trailingQtyCost>
                         <td class="col-qty line-placeholder-cell">—</td>
                         <td class="col-cost line-placeholder-cell">—</td>
+                        <td class="col-tp line-placeholder-cell" *ngIf="showTpExtraDiscount">—</td>
+                        <td class="col-extra line-placeholder-cell" *ngIf="showTpExtraDiscount">—</td>
+                        <td class="col-retail line-placeholder-cell" *ngIf="showTpExtraDiscount">—</td>
                         <td class="col-total line-placeholder-cell">—</td>
                         <td class="col-actions"></td>
                       </ng-template>
@@ -481,7 +574,7 @@
               </div>
               <div class="summary-row summary-row--field">
                 <label class="form-label mb-0" for="purchase-paid">Paid</label>
-                <input id="purchase-paid" type="number" class="form-control form-control-sm summary-money"
+                <input id="purchase-paid" appMoney type="text" inputmode="decimal" class="form-control form-control-sm summary-money"
                   data-txn-focus="cash-amount"
                   [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
                   step="0.01" min="0" (ngModelChange)="onReceivedChanged()"
@@ -544,7 +637,7 @@
 
             <div *ngIf="paymentMode === 'cash'" class="mt-2">
               <label class="form-label">Amount paid</label>
-              <input type="number" class="form-control" data-txn-focus="cash-amount"
+              <input appMoney type="text" inputmode="decimal" class="form-control" data-txn-focus="cash-amount"
                 [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
                 step="0.01" min="0"
                 (keydown.enter)="onCashAmountEnter($event)" />
@@ -552,9 +645,9 @@
 
             <div *ngIf="paymentMode === 'partial'" class="mt-2">
               <label class="form-label">Amount paid now</label>
-              <input type="number" class="form-control" data-txn-focus="partial-amount"
+              <input appMoney type="text" inputmode="decimal" class="form-control" data-txn-focus="partial-amount"
                 [(ngModel)]="partialPayAmount" [ngModelOptions]="{standalone: true}"
-                step="0.01" min="0" [max]="grandTotal"
+                step="0.01" min="0" [attr.max]="paymentIncludesOlderBalance ? null : grandTotal"
                 (keydown.enter)="onPartialPayEnter($event)" />
             </div>
 
@@ -589,6 +682,7 @@
 
       <div class="purchase-book-bar" *ngIf="showBottomButtons">
         <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarSearch()" [disabled]="saving || navLoading">Search</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="openLastPurchaseCatalog()" [disabled]="saving || navLoading">Last rates</button>
         <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarPrevious()" [disabled]="saving || navLoading || !canGoPreviousBill">Previous</button>
         <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarNext()" [disabled]="saving || navLoading || !canGoNextBill">Next</button>
         <button type="button" class="btn btn-outline-secondary btn-sm" (click)="toolbarPrint()" [disabled]="saving || navLoading">Print</button>
@@ -602,6 +696,80 @@
       </div>
     </form>
   </ng-container>
+
+  <div class="receipt-preview" *ngIf="showLastPurchaseCatalog" (keydown.escape)="closeLastPurchaseCatalog()">
+    <div class="receipt-preview__backdrop" (click)="closeLastPurchaseCatalog()"></div>
+    <div
+      class="receipt-preview__panel sale-search-panel sale-search-panel--wide"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="purchase-last-purchase-title"
+      (click)="$event.stopPropagation()">
+      <div class="receipt-preview__head">
+        <h6 id="purchase-last-purchase-title" class="receipt-preview__title">Last purchase by product</h6>
+        <p class="receipt-preview__lead">Latest bill line for each item — tap a row to add it with those rates.</p>
+      </div>
+      <div class="sale-search-panel__body">
+        <input
+          id="purchase-last-purchase-search-input"
+          class="form-control mb-2"
+          placeholder="Search product name, SKU, or short key"
+          [(ngModel)]="lastPurchaseSearch"
+          (input)="onLastPurchaseSearchInput()"
+          (keydown.escape)="closeLastPurchaseCatalog()" />
+        <div *ngIf="lastPurchaseLoading" class="text-muted small py-2">Loading…</div>
+        <div class="data-table-wrap last-purchase-table-wrap" *ngIf="!lastPurchaseLoading">
+          <table class="data-table data-table--compact">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th>Rate</th>
+                <th *ngIf="showTpExtraDiscount">Packet</th>
+                <th *ngIf="showTpExtraDiscount">Piece</th>
+                <th>Supplier</th>
+                <th>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngIf="!lastPurchaseRows.length" class="empty-row">
+                <td [attr.colspan]="showTpExtraDiscount ? 6 : 4">No purchase history yet.</td>
+              </tr>
+              <tr
+                *ngFor="let row of lastPurchaseRows"
+                class="sale-search-row"
+                tabindex="0"
+                (click)="selectLastPurchaseRow(row)"
+                (keydown.enter)="selectLastPurchaseRow(row)"
+                [title]="'Invoice ' + row.purchaseNumber">
+                <td>
+                  <strong>{{ row.productName }}</strong>
+                  <span class="text-muted small d-block" *ngIf="row.sku">{{ row.sku }}</span>
+                </td>
+                <td>
+                  {{ row.boxCost | number:'1.2-2' }}
+                  <span class="text-muted small" *ngIf="row.packSize > 1">/ box</span>
+                </td>
+                <td *ngIf="showTpExtraDiscount">{{ row.packsPerBox || 1 }}</td>
+                <td *ngIf="showTpExtraDiscount">{{ row.piecesPerPack || 1 }}</td>
+                <td>{{ row.supplierName || '—' }}</td>
+                <td>{{ row.invoiceDate | appDate }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="last-purchase-pager" *ngIf="lastPurchaseTotal > lastPurchasePageSize">
+          <button type="button" class="btn btn-outline-secondary btn-sm" (click)="lastPurchasePrevPage()"
+            [disabled]="lastPurchaseLoading || lastPurchasePage <= 1">Previous</button>
+          <span class="text-muted small">{{ lastPurchasePageLabel }} · {{ lastPurchaseTotal }} items</span>
+          <button type="button" class="btn btn-outline-secondary btn-sm" (click)="lastPurchaseNextPage()"
+            [disabled]="lastPurchaseLoading || lastPurchasePage >= lastPurchaseMaxPage">Next</button>
+        </div>
+      </div>
+      <div class="receipt-preview__actions">
+        <button type="button" class="btn btn-secondary" (click)="closeLastPurchaseCatalog()">Close</button>
+      </div>
+    </div>
+  </div>
 
   <div class="receipt-preview" *ngIf="showBillSearch" (keydown.escape)="closeBillSearch()">
     <div class="receipt-preview__backdrop" (click)="closeBillSearch()"></div>
@@ -652,8 +820,9 @@
 
       <div class="receipt-preview__body receipt-preview__body--pdf">
         <div *ngIf="pdfReceiptLoading" class="receipt-preview__loading">Preparing PDF…</div>
+        <div *ngIf="!pdfReceiptLoading && pdfReceiptError" class="receipt-preview__loading">{{ pdfReceiptError }}</div>
         <iframe
-          *ngIf="pdfReceiptUrl && !pdfReceiptLoading"
+          *ngIf="pdfReceiptUrl && !pdfReceiptLoading && !pdfReceiptError"
           class="receipt-preview__frame receipt-preview__frame--pdf"
           title="Digital purchase PDF"
           [src]="pdfReceiptUrl">
@@ -676,13 +845,40 @@
           [disabled]="pdfReceiptLoading || !pdfReceiptBlob">
           Print
         </button>
-        <button
-          type="button"
+        <a
           class="btn btn-primary"
-          (click)="sharePdfReceipt()"
-          [disabled]="pdfReceiptLoading || !pdfReceiptBlob || pdfReceiptSharing">
-          {{ pdfReceiptSharing ? 'Sharing…' : 'Share' }}
-        </button>
+          [class.disabled]="pdfReceiptLoading || !pdfReceiptBlob"
+          [attr.href]="pdfReceiptBlob && !pdfReceiptLoading ? whatsappShareHref : null"
+          (click)="onSharePdfClick($event)">
+          Share
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <div class="document-viewer" *ngIf="documentViewerOpen && documentViewerSafeUrl" role="dialog" aria-modal="true"
+    aria-label="Purchase bill page">
+    <div class="document-viewer__backdrop" (click)="closePurchaseDocumentViewer()"></div>
+    <div class="document-viewer__panel">
+      <div class="document-viewer__head">
+        <strong>{{ documentViewerName || 'Purchase bill' }}</strong>
+        <div class="document-viewer__actions">
+          <a *ngIf="documentViewerUrl" class="btn btn-sm btn-outline-primary" [href]="documentViewerUrl"
+            target="_blank" rel="noopener">Open</a>
+          <button type="button" class="btn btn-sm btn-light" (click)="closePurchaseDocumentViewer()">Close</button>
+        </div>
+      </div>
+      <div class="document-viewer__body">
+        <img
+          *ngIf="documentViewerIsImage"
+          class="document-viewer__image"
+          [src]="documentViewerUrl"
+          [alt]="documentViewerName || 'Purchase bill'" />
+        <iframe
+          *ngIf="!documentViewerIsImage"
+          class="document-viewer__frame"
+          [src]="documentViewerSafeUrl"
+          title="Purchase bill"></iframe>
       </div>
     </div>
   </div>

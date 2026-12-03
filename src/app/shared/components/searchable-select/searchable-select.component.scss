@@ -122,6 +122,18 @@
   overflow: visible;
   text-overflow: unset;
 
+  .searchable-select__option-main {
+    display: block;
+  }
+
+  .searchable-select__option-detail {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.75rem;
+    color: var(--ims-muted, #6b7280);
+    line-height: 1.3;
+  }
+
   &:hover:not(.searchable-select__option--disabled),
   &.searchable-select__option--active:not(.searchable-select__option--disabled) {
     background: var(--ims-primary-soft);

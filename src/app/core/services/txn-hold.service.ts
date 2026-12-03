@@ -22,7 +22,18 @@ export interface PurchaseHoldFormValue {
   taxAmount: number;
   additionalCharges: number;
   remarks: string;
-  lines: Array<{ productId: number | null; quantity: number; unitCost: number } & TxnHoldProductSnapshot>;
+  lines: Array<{
+    productId: number | null;
+    quantity: number;
+    unitCost: number;
+    lineTotalAmount?: number;
+    tradePrice?: number;
+    discountAmount?: number;
+    retailPrice?: number;
+    packSize?: number;
+    packsPerBox?: number;
+    piecesPerPack?: number;
+  } & TxnHoldProductSnapshot>;
 }
 
 export interface SaleHoldFormValue {
@@ -32,7 +43,7 @@ export interface SaleHoldFormValue {
   discountAmount: number;
   taxAmount: number;
   remarks: string;
-  lines: Array<{ productId: number | null; quantity: number; unitPrice: number } & TxnHoldProductSnapshot>;
+  lines: Array<{ productId: number | null; quantity: number; unitPrice: number; discountAmount?: number } & TxnHoldProductSnapshot>;
 }
 
 export interface TxnHoldDraft<TForm = Record<string, unknown>> {

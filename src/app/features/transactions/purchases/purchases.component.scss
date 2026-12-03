@@ -254,6 +254,23 @@
   }
 }
 
+.line-product-filled {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.line-product-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .line-product-picker {
   position: relative;
   margin-bottom: 0;
@@ -356,15 +373,46 @@
     max-width: 4rem;
   }
 
-  .col-cost {
+  .col-cost,
+  .col-total {
     width: 4.5rem;
     max-width: 4.5rem;
   }
 
-  .col-total {
-    width: 4.75rem;
-    max-width: 4.75rem;
-    text-align: right;
+  .col-tp,
+  .col-extra,
+  .col-retail {
+    width: 4.5rem;
+    max-width: 4.5rem;
+  }
+
+  .line-pack-hint {
+    display: block;
+    max-width: 100%;
+    font-size: 0.65rem;
+    color: var(--ims-muted, #6c757d);
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .col-product .line-pack-hint {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    word-break: break-word;
+  }
+
+  .col-product,
+  .col-qty,
+  .col-cost,
+  .col-tp,
+  .col-extra,
+  .col-retail,
+  .col-total,
+  .col-actions {
+    vertical-align: top;
   }
 
   .col-actions {
@@ -374,13 +422,6 @@
     padding-right: 0.25rem !important;
     padding-left: 0.25rem !important;
     text-align: center;
-  }
-
-  .line-total-cell {
-    font-weight: 600;
-    font-size: 0.75rem;
-    color: var(--ims-primary);
-    white-space: nowrap;
   }
 
   .line-remove {
@@ -402,13 +443,21 @@
   }
 
   .col-qty .form-control-sm,
-  .col-cost .form-control-sm {
+  .col-cost .form-control-sm,
+  .col-tp .form-control-sm,
+  .col-extra .form-control-sm,
+  .col-retail .form-control-sm,
+  .col-total .form-control-sm {
     width: 100%;
     max-width: 3.75rem;
     text-align: right;
   }
 
-  .col-cost .form-control-sm {
+  .col-cost .form-control-sm,
+  .col-tp .form-control-sm,
+  .col-extra .form-control-sm,
+  .col-retail .form-control-sm,
+  .col-total .form-control-sm {
     max-width: 4.25rem;
   }
 
@@ -476,6 +525,46 @@
   }
 }
 
+.purchase-upload-files {
+  list-style: none;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  max-height: 6.5rem;
+  overflow: auto;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    font-size: 0.72rem;
+    color: var(--ims-text-muted);
+
+    span {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    button {
+      flex: 0 0 auto;
+      width: 1.25rem;
+      height: 1.25rem;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: #b91c1c;
+      line-height: 1;
+      font-size: 0.95rem;
+    }
+  }
+}
+
 .purchase-document__preview {
   display: block;
   max-width: min(100%, 520px);
@@ -517,6 +606,55 @@
   border: 1px dashed var(--ims-border-strong);
   border-radius: var(--ims-radius);
   background: #f8fafc;
+}
+
+.purchase-document__pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.5rem;
+}
+
+.purchase-document__page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.4rem;
+  text-align: left;
+  border: 1px solid var(--ims-border);
+  border-radius: var(--ims-radius);
+  background: #fff;
+  cursor: pointer;
+
+  img,
+  .purchase-document__pdf {
+    width: 100%;
+    height: 120px;
+    object-fit: contain;
+    margin: 0;
+    background: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ims-text-muted);
+  }
+
+  &:hover {
+    border-color: var(--ims-primary, #2563eb);
+  }
+}
+
+.document-viewer__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .invoice-view {
@@ -676,11 +814,28 @@
   width: min(640px, 100%);
 }
 
+.sale-search-panel--wide {
+  width: min(920px, 100%);
+}
+
 .sale-search-panel__body {
   min-height: 12rem;
   max-height: min(55vh, 420px);
   overflow: auto;
   margin-bottom: 0.75rem;
+}
+
+.last-purchase-table-wrap {
+  max-height: min(50vh, 380px);
+  overflow: auto;
+}
+
+.last-purchase-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
 }
 
 .sale-search-row {
@@ -697,5 +852,39 @@
   .purchase-form--book {
     height: auto;
     min-height: 0;
+  }
+}
+
+/* Comfortable density: make Qty / Cost easier to read and tap */
+:host-context(body.ims-ui-comfortable) {
+  .lines-grid {
+    .col-qty {
+      width: 5.25rem;
+      max-width: 5.25rem;
+    }
+
+    .col-cost,
+    .col-tp,
+    .col-extra,
+    .col-retail,
+    .col-total {
+      width: 5.75rem;
+      max-width: 5.75rem;
+    }
+
+    .col-qty .form-control-sm,
+    .col-cost .form-control-sm,
+    .col-tp .form-control-sm,
+    .col-extra .form-control-sm,
+    .col-retail .form-control-sm,
+    .col-total .form-control-sm {
+      min-height: 2.15rem;
+      height: 2.15rem;
+      max-width: none;
+      width: 100%;
+      padding: 0.25rem 0.4rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
   }
 }

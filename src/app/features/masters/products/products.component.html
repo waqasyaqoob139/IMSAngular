@@ -1,4 +1,4 @@
-<div class="page-shell" appPageNewShortcut [pageNewShortcutActive]="!saving" (pageNewShortcut)="openCreate()">
+<div class="page-shell" appPageNewShortcut [pageNewShortcutActive]="!saving && !packingOpen" (pageNewShortcut)="openCreate()">
   <app-ui-alert [message]="message" severity="success" (dismissed)="message = ''" />
   <app-ui-alert [message]="errorMessage" severity="danger" (dismissed)="errorMessage = ''" />
   <div *ngIf="lookupError && showForm" class="alert alert-warning">{{ lookupError }}</div>
@@ -7,12 +7,13 @@
     <div class="page-header">
       <h4>Products</h4>
       <div class="page-header-actions">
+        <button class="btn btn-outline-primary" type="button" (click)="openPacking()">Update packing</button>
         <button class="btn btn-primary" (click)="openCreate()">+ Add Product</button>
       </div>
     </div>
 
     <div class="content-panel">
-      <div class="product-filters">
+      <div class="product-filters" data-enter-search>
         <div class="product-filters__field">
           <label class="form-label" for="productNameFilter">Product name</label>
           <input
@@ -20,16 +21,16 @@
             class="form-control form-control-sm"
             placeholder="Search by product name"
             [(ngModel)]="filterProductName"
-            (keyup.enter)="onSearch()" />
+            (keydown.enter)="$event.preventDefault(); onSearch()" />
         </div>
         <div class="product-filters__field product-filters__field--serial">
-          <label class="form-label" for="productSerialFilter">Serial number</label>
+          <label class="form-label" for="productSerialFilter">{{ serialFilterLabel }}</label>
           <input
             id="productSerialFilter"
             class="form-control form-control-sm"
             placeholder="e.g. 01"
             [(ngModel)]="filterSerialNo"
-            (keyup.enter)="onSearch()" />
+            (keydown.enter)="$event.preventDefault(); onSearch()" />
         </div>
         <div class="product-filters__field product-filters__field--category">
           <label class="form-label">Category</label>
@@ -42,7 +43,12 @@
             placeholder="All categories" />
         </div>
         <div class="product-filters__actions">
-          <button class="btn btn-primary btn-sm product-filters__search" type="button" (click)="onSearch()" [disabled]="loading">
+          <button
+            class="btn btn-primary btn-sm product-filters__search"
+            type="button"
+            data-enter-search-button
+            (click)="onSearch()"
+            [disabled]="loading">
             Search
           </button>
           <button class="btn btn-outline-secondary btn-sm product-filters__clear" type="button" (click)="clearFilters()" [disabled]="loading">
@@ -82,7 +88,7 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>Serial</th>
+              <th>{{ serialColumnLabel }}</th>
               <th>SKU</th>
               <th>Key</th>
               <th>Name</th>
@@ -142,9 +148,9 @@
         [saveShortcutActive]="!saving && !loadingDetail" (saveShortcut)="save()">
         <div class="row g-2">
           <div class="col-md-2">
-            <label class="form-label">Serial #</label>
+            <label class="form-label">{{ serialLabel }}</label>
             <input class="form-control" formControlName="serialNo" maxlength="10" placeholder="Auto e.g. 01" />
-            <small class="text-muted">Short code for search (01, 02…)</small>
+            <small class="text-muted">{{ serialLabel }} for search (01, 02…)</small>
           </div>
           <div class="col-md-3">
             <label class="form-label">Barcode</label>
@@ -242,6 +248,21 @@
             <label class="form-label">Minimum Stock</label>
             <input type="number" min="0" class="form-control" formControlName="minimumStock" />
           </div>
+          <div class="col-md-3">
+            <label class="form-label">Pieces / packet *</label>
+            <input type="number" min="1" step="1" class="form-control" formControlName="piecesPerPack" placeholder="Required" />
+            <small class="text-muted">How many pieces are in one packet. Type 1 only if this item has no packet.</small>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label">Packets / box *</label>
+            <input type="number" min="1" step="1" class="form-control" formControlName="packsPerBox" placeholder="Required" />
+            <small class="text-muted">How many packets are in one box. Type 1 only if this item has no box.</small>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label">Pieces / box</label>
+            <input type="text" class="form-control" [value]="piecesPerBoxHint ?? ''" readonly tabindex="-1" placeholder="Enter both numbers" />
+            <small class="text-muted">Packets × pieces per packet. Purchase and stock use this.</small>
+          </div>
 
           <div class="col-md-2">
             <label class="form-label">POS Key</label>
@@ -260,4 +281,75 @@
       </form>
     </div>
   </ng-container>
+
+  <div class="packing-modal" *ngIf="packingOpen" role="dialog" aria-modal="true" aria-labelledby="packing-modal-title">
+    <div class="packing-modal__backdrop"></div>
+    <div class="packing-modal__panel" (click)="$event.stopPropagation()"
+      appSaveShortcut [saveShortcutActive]="!packingSaving && !packingLoading" (saveShortcut)="savePacking()">
+      <div class="packing-modal__head">
+        <div>
+          <h5 id="packing-modal-title">Update packing</h5>
+          <p>Type pieces per packet and packets per box. Pieces per box fills in. Arrows move between cells. Enter goes to the next field, then the next row. Ctrl+S saves.</p>
+        </div>
+        <button type="button" class="packing-modal__close" (click)="closePacking()" [disabled]="packingSaving" aria-label="Close">×</button>
+      </div>
+
+      <div class="packing-modal__tools">
+        <input class="form-control form-control-sm" [(ngModel)]="packingSearch" placeholder="Search item name"
+          (keydown.enter)="$event.preventDefault(); searchPacking()" [disabled]="packingLoading || packingSaving" />
+        <button type="button" class="btn btn-primary btn-sm" (click)="searchPacking()" [disabled]="packingLoading || packingSaving">Search</button>
+        <label class="packing-modal__check">
+          <input type="checkbox" [(ngModel)]="packingOnlyUnset" [disabled]="packingSaving" />
+          Only items still at 1
+        </label>
+        <span class="packing-modal__count" *ngIf="!packingLoading">{{ visiblePackingRows.length }} shown<span *ngIf="packingTotal > packingShown"> · {{ packingShown }} of {{ packingTotal }} loaded</span></span>
+      </div>
+
+      <p class="packing-modal__error" *ngIf="packingError">{{ packingError }}</p>
+
+      <div class="packing-modal__table" [appBusy]="packingLoading">
+        <table class="data-table packing-grid">
+          <thead>
+            <tr>
+              <th>Item name</th>
+              <th>Pieces / packet</th>
+              <th>Packets / box</th>
+              <th>Pieces / box</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngIf="!packingLoading && visiblePackingRows.length === 0" class="empty-row">
+              <td colspan="4">No items to update.</td>
+            </tr>
+            <tr *ngFor="let row of visiblePackingRows; let i = index" [class.packing-grid__changed]="isPackingChanged(row)">
+              <td class="packing-grid__name">{{ row.productName }}</td>
+              <td>
+                <input type="number" min="1" step="1" class="form-control form-control-sm"
+                  [(ngModel)]="row.piecesPerPack"
+                  [attr.data-pack-id]="row.productId" data-pack-field="pieces"
+                  (keydown)="onPackingKey($event, i, 'pieces')" />
+              </td>
+              <td>
+                <input type="number" min="1" step="1" class="form-control form-control-sm"
+                  [(ngModel)]="row.packsPerBox"
+                  [attr.data-pack-id]="row.productId" data-pack-field="packs"
+                  (keydown)="onPackingKey($event, i, 'packs')" />
+              </td>
+              <td class="packing-grid__total">{{ packingPieces(row) ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="packing-modal__foot">
+        <span>{{ packingDirtyCount }} changed</span>
+        <div>
+          <button type="button" class="btn btn-secondary" (click)="closePacking()" [disabled]="packingSaving">Cancel</button>
+          <button type="button" class="btn btn-success" (click)="savePacking()" [disabled]="packingSaving || packingLoading || packingDirtyCount === 0">
+            {{ packingSaving ? 'Saving...' : 'Save packing' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>

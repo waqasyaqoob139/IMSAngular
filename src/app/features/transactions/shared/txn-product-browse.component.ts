@@ -8,6 +8,10 @@ import {
 
 export interface TxnBrowseProduct {
   productId: number;
+  /** Purchase lot when sale list is expanded per batch. */
+  inventoryLayerId?: number;
+  /** Merged lots with same purchase terms (sale picker). */
+  batchGroupKey?: string;
   productName: string;
   sku: string;
   serialNo?: string | null;
@@ -25,6 +29,8 @@ export class TxnProductBrowseComponent implements OnChanges, OnDestroy {
   @Input() products: TxnBrowseProduct[] = [];
   @Input() priceLabel = 'Price';
   @Input() searchMode: ProductSearchMode = 'Both';
+  /** serial vs short name — used in the browse search placeholder. */
+  @Input() serialSearchWord = 'serial';
   /** When true, parent loads matches from the API — do not re-filter locally. */
   @Input() serverFilter = false;
   @Input() loading = false;
@@ -47,7 +53,7 @@ export class TxnProductBrowseComponent implements OnChanges, OnDestroy {
   }
 
   get searchPlaceholder(): string {
-    return productBrowsePlaceholder(this.searchMode);
+    return productBrowsePlaceholder(this.searchMode, this.serialSearchWord);
   }
 
   ngOnChanges(changes: SimpleChanges): void {

@@ -65,7 +65,8 @@
           <div class="col-md-4">
             <label class="form-label">Vendor *</label>
             <app-searchable-select formControlName="supplierId"
-              [items]="supplierSelectOptions" placeholder="Choose..." />
+              [items]="supplierSelectOptions" placeholder="Choose..."
+              [serverFilter]="true" (searchChange)="onSupplierSearch($event)" />
           </div>
           <div class="col-md-3">
             <label class="form-label">Date *</label>
@@ -156,6 +157,9 @@
               <label class="form-label">Receipt date</label>
               <app-date-picker formControlName="receiptDate"></app-date-picker>
             </div>
+            <p class="text-muted small mb-2">
+              Type only what the vendor returned today. Leave <strong>0</strong> for items still with them — you can receive those later.
+            </p>
             <div class="data-table-wrap">
               <table class="data-table">
                 <thead><tr><th>Product</th><th>Pending</th><th>Qty receiving now</th></tr></thead>
@@ -163,14 +167,25 @@
                   <tr *ngFor="let line of receiveLines.controls; let i = index" [formGroupName]="i">
                     <td>{{ line.get('productName')?.value }}</td>
                     <td>{{ line.get('qtyPending')?.value | number:'1.2-2' }}</td>
-                    <td><input type="number" class="form-control form-control-sm" formControlName="quantity" step="0.01" min="0.01" /></td>
+                    <td>
+                      <input type="number" class="form-control form-control-sm"
+                        formControlName="quantity" step="0.01" min="0"
+                        [attr.max]="line.get('qtyPending')?.value"
+                        [class.is-invalid]="line.get('quantity')?.invalid && line.get('quantity')?.touched" />
+                    </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <button class="btn btn-success btn-sm mt-2" type="submit" [disabled]="receiving || receiveLines.length === 0">
-              {{ receiving ? 'Saving...' : 'Receive replacement' }}
-            </button>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+              <button class="btn btn-success btn-sm" type="submit" [disabled]="receiving || receiveLines.length === 0">
+                {{ receiving ? 'Saving...' : 'Receive replacement' }}
+              </button>
+              <button class="btn btn-outline-secondary btn-sm" type="button"
+                (click)="fillPendingQuantities()" [disabled]="receiving">
+                Fill all pending
+              </button>
+            </div>
           </form>
         </div>
       </div>

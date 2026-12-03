@@ -2,7 +2,6 @@ import { CommonModule } from '@angular/common';
 import { Component, Input, OnChanges, SimpleChanges, inject } from '@angular/core';
 import { AuthService } from '../../../core/services/auth.service';
 import { CompanyBrandingService } from '../../../core/services/company-branding.service';
-import { ApiService } from '../../../core/services/api.service';
 import { AppDatePipe } from '../../pipes/app-date.pipe';
 
 @Component({
@@ -22,11 +21,9 @@ export class ReportHeaderComponent implements OnChanges {
 
   private readonly auth = inject(AuthService);
   private readonly branding = inject(CompanyBrandingService);
-  private readonly api = inject(ApiService);
 
   private resolvedGeneratedAt = new Date();
-  private resolvedLogoUrl: string | null = null;
-  private logoLoaded = false;
+  private brandingLoaded = false;
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['generatedAt'] && this.generatedAt) {
@@ -34,10 +31,9 @@ export class ReportHeaderComponent implements OnChanges {
     } else if (changes['title'] || changes['filters'] || changes['totalRecords']) {
       this.resolvedGeneratedAt = new Date();
     }
-    if (!this.logoLoaded) {
-      this.logoLoaded = true;
+    if (!this.brandingLoaded) {
+      this.brandingLoaded = true;
       this.branding.load();
-      this.loadLogo();
     }
   }
 
@@ -58,18 +54,6 @@ export class ReportHeaderComponent implements OnChanges {
   }
 
   get displayLogoUrl(): string | null {
-    return this.logoUrl || this.resolvedLogoUrl;
-  }
-
-  private loadLogo(): void {
-    this.api.get<{ logoUrl?: string }>('/settings/company').subscribe({
-      next: res => {
-        const url = res.data?.logoUrl?.trim();
-        this.resolvedLogoUrl = url || null;
-      },
-      error: () => {
-        this.resolvedLogoUrl = null;
-      }
-    });
+    return this.logoUrl || this.branding.logoDataUrl();
   }
 }

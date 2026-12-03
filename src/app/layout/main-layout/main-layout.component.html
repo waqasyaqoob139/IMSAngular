@@ -1,9 +1,17 @@
 <nav class="navbar navbar-expand-lg app-navbar">
   <div class="container-fluid px-4">
     <a class="navbar-brand" routerLink="/dashboard" [title]="branding.displayName()" (click)="closeMobileMenu()">
-      <span class="brand-mark">{{ brandInitials }}</span>
+      <img *ngIf="branding.logoDataUrl()" class="brand-logo" [src]="branding.logoDataUrl()" [alt]="branding.displayName()" />
+      <span class="brand-mark" *ngIf="!branding.logoDataUrl()">{{ brandInitials }}</span>
       <span class="brand-text">{{ branding.displayName() }}</span>
     </a>
+
+    <div class="navbar-clock">
+      <time [attr.datetime]="clockIso">
+        <span class="navbar-clock__date">{{ clockDate }}</span>
+        <span class="navbar-clock__time">{{ clockTime }}</span>
+      </time>
+    </div>
 
     <button class="navbar-toggler" type="button"
       (click)="toggleMobileMenu($event)"
@@ -23,7 +31,7 @@
         [class.nav-menus-locked]="navMenusLocked"
         (click)="onNavMenuClick($event)"
         (mouseleave)="navMenusLocked = false">
-        <li class="nav-item dropdown" *ngIf="hasSetupMenu()">
+        <li class="nav-item dropdown" *ngIf="hasSetupMenu() || can(p.usersAdmin)">
           <button type="button" class="nav-link dropdown-toggle"
             [class.show]="mobileOpenSection === 'setup'"
             [attr.aria-expanded]="mobileOpenSection === 'setup'"
@@ -41,6 +49,8 @@
             <li *ngIf="canSetupPage(p.setupLocations)"><a class="dropdown-item" routerLink="/masters/locations">Store Locations</a></li>
             <li *ngIf="canSetupPage(p.setupExpenseCategories)"><a class="dropdown-item" routerLink="/masters/expense-categories">Expense Categories</a></li>
             <li *ngIf="canSetupPage(p.setupCashOpening)"><a class="dropdown-item" routerLink="/masters/cash-bank-opening">Cash / Bank Opening</a></li>
+            <li *ngIf="can(p.usersAdmin) && hasSetupMenu()"><hr class="dropdown-divider" /></li>
+            <li *ngIf="can(p.usersAdmin)"><a class="dropdown-item" routerLink="/users">Users &amp; Roles</a></li>
           </ul>
         </li>
 
@@ -62,20 +72,16 @@
           </ul>
         </li>
 
-        <li class="nav-item" *ngIf="can(p.usersAdmin)">
-          <a class="nav-link" routerLink="/users" routerLinkActive="active">Users &amp; Roles</a>
-        </li>
-
         <li class="nav-item dropdown" *ngIf="hasHrMenu()">
           <button type="button" class="nav-link dropdown-toggle"
             [class.show]="mobileOpenSection === 'hr'"
             [attr.aria-expanded]="mobileOpenSection === 'hr'"
             aria-controls="hrMenu"
-            (click)="toggleMobileSection('hr', $event)">HR &amp; Payroll</button>
+            (click)="toggleMobileSection('hr', $event)">Staff pay</button>
           <ul class="dropdown-menu" id="hrMenu" [class.show]="mobileOpenSection === 'hr'">
-            <li *ngIf="canHrPage(p.hrEmployees)"><a class="dropdown-item" routerLink="/hr/employees">Employees</a></li>
-            <li *ngIf="canHrPage(p.hrPayroll)"><a class="dropdown-item" routerLink="/hr/payroll">Payroll Runs</a></li>
-            <li *ngIf="canHrPage(p.hrSalaryPayments)"><a class="dropdown-item" routerLink="/hr/salary-payments">Salary Payments</a></li>
+            <li *ngIf="canHrPage(p.hrEmployees)"><a class="dropdown-item" routerLink="/hr/employees">Staff</a></li>
+            <li *ngIf="canHrPage(p.hrSalaryPayments)"><a class="dropdown-item" routerLink="/hr/salary-payments">Give advance</a></li>
+            <li *ngIf="canHrPage(p.hrPayroll)"><a class="dropdown-item" routerLink="/hr/payroll">Pay salaries</a></li>
           </ul>
         </li>
 
@@ -122,7 +128,14 @@
 
       <div class="navbar-user">
         <span class="user-name">{{ user()?.fullName }}</span>
-        <button class="btn btn-logout" (click)="logout()">Logout</button>
+        <button type="button" class="btn btn-logout" (click)="logout()" title="Logout" aria-label="Logout">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M10 7V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M15 12H3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M6 9l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="btn-logout__label">Logout</span>
+        </button>
       </div>
     </div>
   </div>

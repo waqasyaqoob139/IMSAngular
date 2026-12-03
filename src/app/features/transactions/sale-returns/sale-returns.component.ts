@@ -3,11 +3,18 @@ import { FormArray, FormBuilder, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subject, debounceTime, distinctUntilChanged, finalize, switchMap, takeUntil } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
+import { LookupsService } from '../../../core/services/lookups.service';
 import { getApiErrorMessage, PaginatedList } from '../../../core/models/api.models';
 import { blockSaveIfInvalid } from '../../../core/utils/form-validation';
-import { ListPagination } from '../../../core/utils/list-pagination';
-import { SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
+import { ListPagination, QueryParams } from '../../../core/utils/list-pagination';
+import { mapNamedOptions, SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { focusLineField, focusNextHeaderField, focusTxnSelector, SALE_RETURN_HEADER_FOCUS_KEYS } from '../../../core/utils/txn-keyboard';
+import { formatAppDate, todayDateTimeLocal, todayIsoDate } from '../../../core/utils/date-format';
+
+interface NamedOption {
+  id: number;
+  name: string;
+}
 
 interface ReturnListItem {
   saleReturnId: number;
@@ -23,8 +30,10 @@ interface ReturnListItem {
 interface SaleOption {
   saleId: number;
   saleNumber: string;
+  saleDate?: string;
   customerName: string;
   grandTotal: number;
+  itemsSummary?: string;
 }
 
 interface SaleLine {
@@ -84,6 +93,13 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
   viewDetail: SaleReturnDetail | null = null;
   loadingView = false;
   search = '';
+  invoiceNo = '';
+  customerId: number | null = null;
+  productId: number | null = null;
+  fromDate = '';
+  toDate = '';
+  customers: NamedOption[] = [];
+  products: NamedOption[] = [];
   pagination = new ListPagination();
   message = '';
   errorMessage = '';
@@ -91,16 +107,19 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
   private selectedSale: SaleOption | null = null;
   private readonly destroy$ = new Subject<void>();
   private readonly saleSearch$ = new Subject<string>();
+  private readonly customerSearch$ = new Subject<string>();
+  private readonly productSearch$ = new Subject<string>();
 
   constructor(
     private api: ApiService,
+    private lookups: LookupsService,
     private fb: FormBuilder,
     private route: ActivatedRoute,
     private router: Router
   ) {
     this.form = this.fb.group({
       saleId: [null as number | null, Validators.required],
-      returnDate: [new Date().toISOString().slice(0, 16), Validators.required],
+      returnDate: [todayDateTimeLocal(), Validators.required],
       reason: [''],
       refundMethodId: [1, Validators.required],
       taxAmount: [0, [Validators.min(0)]],
@@ -110,7 +129,11 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.bindSaleSearch();
+    this.bindCustomerSearch();
+    this.bindProductSearch();
     this.loadSales();
+    this.loadCustomers();
+    this.loadProducts();
     this.route.queryParams.subscribe(() => this.resolveViewFromRoute());
   }
 
@@ -162,18 +185,63 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
   ];
 
   get saleSelectOptions(): SearchableSelectOption[] {
-    const options = this.sales.map(s => ({
-      value: s.saleId,
-      label: `${s.saleNumber} — ${s.customerName}`
-    }));
+    const options = this.sales.map(s => this.toSaleSelectOption(s));
     // Keep the chosen invoice visible after a new typeahead result set replaces the list.
     if (this.selectedSale && !options.some(o => o.value === this.selectedSale!.saleId)) {
-      options.unshift({
-        value: this.selectedSale.saleId,
-        label: `${this.selectedSale.saleNumber} — ${this.selectedSale.customerName}`
-      });
+      options.unshift(this.toSaleSelectOption(this.selectedSale));
     }
     return options;
+  }
+
+  get selectedSaleLabel(): string | null {
+    const saleId = Number(this.form.get('saleId')?.value);
+    if (!saleId) return null;
+    const sale = this.sales.find(s => s.saleId === saleId) ?? this.selectedSale;
+    return sale ? this.formatSaleOptionLabel(sale) : null;
+  }
+
+  private toSaleSelectOption(s: SaleOption): SearchableSelectOption {
+    return {
+      value: s.saleId,
+      label: this.formatSaleOptionLabel(s),
+      detail: this.formatSaleOptionDetail(s)
+    };
+  }
+
+  private formatSaleOptionLabel(s: SaleOption): string {
+    const amount = Number(s.grandTotal || 0).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+    const date = s.saleDate ? formatAppDate(s.saleDate) : '';
+    return date
+      ? `${s.saleNumber} — ${s.customerName} — ${amount} — ${date}`
+      : `${s.saleNumber} — ${s.customerName} — ${amount}`;
+  }
+
+  private formatSaleOptionDetail(s: SaleOption): string | undefined {
+    const items = (s.itemsSummary || '').trim();
+    if (!items || items === '—') return undefined;
+    return `Items: ${items}`;
+  }
+
+  get customerSelectOptions(): SearchableSelectOption[] {
+    return mapNamedOptions(this.customers);
+  }
+
+  get productSelectOptions(): SearchableSelectOption[] {
+    return mapNamedOptions(this.products);
+  }
+
+  get hasActiveFilters(): boolean {
+    return !!(
+      this.search.trim() ||
+      this.invoiceNo.trim() ||
+      this.customerId ||
+      this.productId ||
+      this.fromDate ||
+      this.toDate
+    );
   }
 
   get grandTotal(): number {
@@ -183,6 +251,24 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
   onSearch(): void {
     this.pagination.reset();
     this.load();
+  }
+
+  clearFilters(): void {
+    this.search = '';
+    this.invoiceNo = '';
+    this.customerId = null;
+    this.productId = null;
+    this.fromDate = '';
+    this.toDate = '';
+    this.pagination.reset();
+    this.load();
+  }
+
+  filterToday(): void {
+    const today = todayIsoDate();
+    this.fromDate = today;
+    this.toDate = today;
+    this.onSearch();
   }
 
   onPageChange(page: number): void {
@@ -199,7 +285,7 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
   load(): void {
     this.loading = true;
     this.api
-      .get<PaginatedList<ReturnListItem>>('/sale-returns', this.pagination.queryParams({ search: this.search }))
+      .get<PaginatedList<ReturnListItem>>('/sale-returns', this.pagination.queryParams(this.listFilters()))
       .pipe(finalize(() => (this.loading = false)))
       .subscribe({
         next: res => {
@@ -208,6 +294,19 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
         },
         error: () => (this.errorMessage = 'Cannot load sale returns.')
       });
+  }
+
+  private listFilters(): QueryParams {
+    const filters: QueryParams = {};
+    const search = this.search.trim();
+    const invoiceNo = this.invoiceNo.trim();
+    if (search) filters['search'] = search;
+    if (invoiceNo) filters['invoiceNo'] = invoiceNo;
+    if (this.customerId) filters['customerId'] = this.customerId;
+    if (this.productId) filters['productId'] = this.productId;
+    if (this.fromDate) filters['fromDate'] = this.fromDate;
+    if (this.toDate) filters['toDate'] = this.toDate;
+    return filters;
   }
 
   loadSales(search = ''): void {
@@ -219,18 +318,21 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
       })
       .subscribe({
         next: res => {
-          this.sales = (res.data?.items ?? []).map(s => ({
-            saleId: s.saleId,
-            saleNumber: s.saleNumber,
-            customerName: s.customerName || 'Walk-in',
-            grandTotal: s.grandTotal
-          }));
+          this.sales = (res.data?.items ?? []).map(s => this.mapSaleOption(s));
         }
       });
   }
 
   onSaleSearch(query: string): void {
     this.saleSearch$.next(query.trim());
+  }
+
+  onCustomerSearch(query: string): void {
+    this.customerSearch$.next(query.trim());
+  }
+
+  onProductSearch(query: string): void {
+    this.productSearch$.next(query.trim());
   }
 
   private bindSaleSearch(): void {
@@ -248,12 +350,81 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
       )
       .subscribe({
         next: res => {
-          this.sales = (res.data?.items ?? []).map(s => ({
-            saleId: s.saleId,
-            saleNumber: s.saleNumber,
-            customerName: s.customerName || 'Walk-in',
-            grandTotal: s.grandTotal
+          this.sales = (res.data?.items ?? []).map(s => this.mapSaleOption(s));
+        }
+      });
+  }
+
+  private mapSaleOption(s: SaleOption & { saleDate?: string; itemsSummary?: string; customerName?: string | null }): SaleOption {
+    return {
+      saleId: s.saleId,
+      saleNumber: s.saleNumber,
+      saleDate: s.saleDate,
+      customerName: s.customerName || 'Walk-in',
+      grandTotal: s.grandTotal,
+      itemsSummary: s.itemsSummary
+    };
+  }
+
+  private loadCustomers(search = ''): void {
+    this.lookups.searchCustomers(search).subscribe(items => {
+      this.customers = this.lookups.mergeNamedOptions(this.customers, items, this.customerId);
+    });
+  }
+
+  private bindCustomerSearch(): void {
+    this.customerSearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        switchMap(q => this.lookups.searchCustomers(q)),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(items => {
+        this.customers = this.lookups.mergeNamedOptions(this.customers, items, this.customerId);
+      });
+  }
+
+  private loadProducts(search = ''): void {
+    const params: QueryParams = {
+      pageSize: search ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize
+    };
+    if (search) params['search'] = search;
+
+    this.api
+      .get<PaginatedList<{ productId: number; productName: string }>>('/products', params)
+      .subscribe({
+        next: res => {
+          const mapped = (res.data?.items ?? []).map(p => ({
+            id: p.productId,
+            name: p.productName
           }));
+          this.products = this.lookups.mergeNamedOptions(this.products, mapped, this.productId);
+        }
+      });
+  }
+
+  private bindProductSearch(): void {
+    this.productSearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        switchMap(q => {
+          const params: QueryParams = {
+            pageSize: q ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize
+          };
+          if (q) params['search'] = q;
+          return this.api.get<PaginatedList<{ productId: number; productName: string }>>('/products', params);
+        }),
+        takeUntil(this.destroy$)
+      )
+      .subscribe({
+        next: res => {
+          const mapped = (res.data?.items ?? []).map(p => ({
+            id: p.productId,
+            name: p.productName
+          }));
+          this.products = this.lookups.mergeNamedOptions(this.products, mapped, this.productId);
         }
       });
   }
@@ -292,7 +463,7 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
     this.selectedSale = null;
     this.form.reset({
       saleId: null,
-      returnDate: new Date().toISOString().slice(0, 16),
+      returnDate: todayDateTimeLocal(),
       reason: '',
       refundMethodId: 1,
       taxAmount: 0
@@ -401,8 +572,8 @@ export class SaleReturnsComponent implements OnInit, OnDestroy {
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
+          this.resetCreateForm();
           this.message = 'Sale return saved.';
-          this.openList();
         },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });

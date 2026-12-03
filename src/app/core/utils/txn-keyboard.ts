@@ -6,6 +6,7 @@ export const SALE_HEADER_FOCUS_KEYS = ['customer', 'saleDate', 'location', 'rema
 export const PURCHASE_HEADER_FOCUS_KEYS = ['supplier', 'invoiceDate', 'location', 'remarks', 'product-search'] as const;
 export const SALE_RETURN_HEADER_FOCUS_KEYS = ['sale', 'returnDate', 'refundMethod', 'tax', 'reason'] as const;
 export const PURCHASE_RETURN_HEADER_FOCUS_KEYS = ['purchase', 'returnDate', 'tax', 'reason'] as const;
+export const STOCK_ADJUSTMENT_HEADER_FOCUS_KEYS = ['adjDate', 'adjLocation', 'adjType'] as const;
 
 export function isNewShortcut(event: KeyboardEvent): boolean {
   if (event.key.toLowerCase() !== 'n' || event.shiftKey) return false;
@@ -63,6 +64,39 @@ export function focusTxnElement(el: HTMLElement | null | undefined): void {
     }, attempt === 0 ? 0 : 40);
   };
   tryFocus(0);
+}
+
+/**
+ * Focus an input that is recreated when a new bill is painted (after save).
+ * Re-queries the DOM so a field removed with the old lines is not the one we focus.
+ * Later tries do not pull focus out of a field the user already moved to.
+ */
+export function focusInputWhenReady(id: string): void {
+  const delays = [0, 50, 150, 300];
+  for (let attempt = 0; attempt < delays.length; attempt++) {
+    const delay = delays[attempt];
+    setTimeout(() => {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (!el?.isConnected) return;
+      if (document.querySelector('.receipt-preview, .txn-save-confirm')) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active === el) return;
+      if (attempt > 0 && active && !itemSearchMayTakeFocus(active)) return;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      el.focus();
+      el.select();
+    }, delay);
+  }
+}
+
+function itemSearchMayTakeFocus(active: HTMLElement): boolean {
+  if (active === document.body || active === document.documentElement) return true;
+  if (active.closest('.txn-save-confirm, .global-loader, .ui-dialog, .receipt-preview')) return true;
+  // Dialog close and form reset move focus onto the header, payment, or Save button.
+  if (active.closest('app-searchable-select, app-date-picker, .payment-options')) return true;
+  if (active.getAttribute('data-txn-focus')) return true;
+  if (active.tagName === 'BUTTON') return true;
+  return false;
 }
 
 export function focusTxnSelector(selector: string, root: ParentNode = document, attempt = 0): void {

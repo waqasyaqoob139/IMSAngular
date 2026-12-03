@@ -5,7 +5,10 @@ import { AuthService } from '../../core/services/auth.service';
 import { CompanyBrandingService } from '../../core/services/company-branding.service';
 import { ClientProfileService } from '../../core/services/client-profile.service';
 import { TxnHoldService } from '../../core/services/txn-hold.service';
+import { PdfDocumentService } from '../../core/services/pdf-document.service';
+import { MidnightBackupPromptService } from '../../core/services/midnight-backup-prompt.service';
 import { shouldBlockPageShortcut } from '../../core/utils/txn-keyboard';
+import { todayIsoDate } from '../../core/utils/date-format';
 import { PERMISSIONS } from '../../core/models/permissions';
 
 @Component({
@@ -19,21 +22,31 @@ export class MainLayoutComponent implements OnInit, OnDestroy {
   navMenusLocked = false;
   mobileMenuOpen = false;
   mobileOpenSection: string | null = null;
+  clockDate = '';
+  clockTime = '';
+  clockIso = '';
   private draftsSub?: Subscription;
   private routerSub?: Subscription;
+  private clockTimer?: ReturnType<typeof setInterval>;
 
   constructor(
     private auth: AuthService,
     private router: Router,
     private txnHold: TxnHoldService,
+    private pdfDocument: PdfDocumentService,
     private cdr: ChangeDetectorRef,
     readonly branding: CompanyBrandingService,
-    private clientProfile: ClientProfileService
+    private clientProfile: ClientProfileService,
+    private midnightBackup: MidnightBackupPromptService
   ) {}
 
   ngOnInit(): void {
+    this.tickClock();
+    this.clockTimer = setInterval(() => this.tickClock(), 1000);
     this.branding.load();
     this.clientProfile.load();
+    this.midnightBackup.start();
+    setTimeout(() => this.pdfDocument.prefetchPdfLibs(), 8000);
     this.draftsSub = this.txnHold.draftsChanged$.subscribe(() => this.cdr.markForCheck());
     this.routerSub = this.router.events
       .pipe(filter(event => event instanceof NavigationEnd))
@@ -41,6 +54,8 @@ export class MainLayoutComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    if (this.clockTimer) clearInterval(this.clockTimer);
+    this.midnightBackup.stop();
     this.draftsSub?.unsubscribe();
     this.routerSub?.unsubscribe();
     document.body.classList.remove('ims-mobile-menu-open');
@@ -133,6 +148,28 @@ export class MainLayoutComponent implements OnInit, OnDestroy {
 
   get brandInitials(): string {
     return this.branding.initials();
+  }
+
+  private tickClock(): void {
+    const now = new Date();
+    const open = todayIsoDate();
+    const parts = open.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const openDate = parts
+      ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), now.getHours(), now.getMinutes(), now.getSeconds())
+      : now;
+    this.clockIso = openDate.toISOString();
+    this.clockDate = new Intl.DateTimeFormat('en-GB', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    }).format(openDate);
+    this.clockTime = new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    }).format(now);
   }
 
   get txnPauseHint(): string | null {

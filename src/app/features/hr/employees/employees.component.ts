@@ -1,4 +1,5 @@
 import { Component, OnInit } from '@angular/core';
+import { Router } from '@angular/router';
 import { FormBuilder, Validators } from '@angular/forms';
 import { finalize } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
@@ -27,6 +28,7 @@ interface Employee {
   bankAccountNo?: string;
   notes?: string;
   isActive: boolean;
+  outstandingAdvance?: number;
 }
 
 @Component({
@@ -41,6 +43,7 @@ export class EmployeesComponent implements OnInit {
   search = '';
   pagination = new ListPagination();
   showForm = false;
+  showMore = false;
   editingId: number | null = null;
   message = '';
   errorMessage = '';
@@ -54,7 +57,8 @@ export class EmployeesComponent implements OnInit {
   constructor(
     private api: ApiService,
     private fb: FormBuilder,
-    private dialogs: UiDialogService
+    private dialogs: UiDialogService,
+    private router: Router
   ) {
     this.form = this.fb.group({
       employeeCode: [''],
@@ -94,6 +98,10 @@ export class EmployeesComponent implements OnInit {
 
   get dailyCount(): number {
     return this.items.filter(e => e.isActive && e.salaryTypeId === 2).length;
+  }
+
+  get advanceCount(): number {
+    return this.items.filter(e => (e.outstandingAdvance ?? 0) > 0).length;
   }
 
   setSalaryType(typeId: number): void {
@@ -152,12 +160,18 @@ export class EmployeesComponent implements OnInit {
       notes: '',
       isActive: true
     });
+    this.showMore = false;
     this.showForm = true;
+  }
+
+  giveAdvance(item: Employee): void {
+    this.router.navigate(['/hr/salary-payments'], { queryParams: { employeeId: item.employeeId } });
   }
 
   openEdit(item: Employee): void {
     this.editingId = item.employeeId;
     this.message = '';
+    this.showMore = !!(item.email || item.address || item.nationalId || item.bankName || item.bankAccountNo || item.department || item.designation || item.notes);
     this.form.patchValue({
       ...item,
       joinDate: item.joinDate?.slice(0, 10) || todayIsoDate()
@@ -218,10 +232,9 @@ export class EmployeesComponent implements OnInit {
 
     req.pipe(finalize(() => (this.saving = false))).subscribe({
       next: () => {
-        this.message = 'Employee saved.';
-        this.showForm = false;
-        this.editingId = null;
         this.load();
+        this.openCreate();
+        this.message = 'Employee saved.';
       },
       error: err => (this.errorMessage = err?.error?.message ?? 'Save failed.')
     });

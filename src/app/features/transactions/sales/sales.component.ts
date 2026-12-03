@@ -1,15 +1,17 @@
 import { Component, ChangeDetectorRef, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
+import { formatMoneyInput, parseMoneyInput } from '../../../shared/utils/money-format';
 import { DomSanitizer, SafeHtml, SafeResourceUrl } from '@angular/platform-browser';
 import { FormArray, FormBuilder, Validators } from '@angular/forms';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
-import { finalize, switchMap, of, map, Subject, debounceTime, distinctUntilChanged, takeUntil, forkJoin, catchError, filter } from 'rxjs';
+import { finalize, switchMap, of, map, from, Subject, debounceTime, distinctUntilChanged, takeUntil, forkJoin, catchError, filter, firstValueFrom } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ExportPrintService } from '../../../core/services/export-print.service';
 import { SaleReceiptService } from '../../../core/services/sale-receipt.service';
 import { PdfDocumentService, PdfCompanyInfo } from '../../../core/services/pdf-document.service';
-import { PdfShareService } from '../../../core/services/pdf-share.service';
+import { PdfShareService, whatsAppSendUrl } from '../../../core/services/pdf-share.service';
 import { LookupsService } from '../../../core/services/lookups.service';
 import { ClientProfileService } from '../../../core/services/client-profile.service';
+import { CompanyBrandingService } from '../../../core/services/company-branding.service';
 import { UiDialogService } from '../../../core/services/ui-dialog.service';
 import {
   SaleHoldFormValue,
@@ -22,6 +24,7 @@ import {
   buildProductShortKeyMap,
   focusLastLineField,
   focusLineField,
+  focusInputWhenReady,
   focusLineQuantity,
   focusNextHeaderField,
   focusTxnElement,
@@ -36,10 +39,12 @@ import { formatAppDate, formatAppDateTime, todayIsoDate } from '../../../core/ut
 import { ListPagination } from '../../../core/utils/list-pagination';
 import { resolveTxnPaymentStatus, txnPaymentStatusLabel } from '../../../core/utils/txn-payment-status';
 import {
+  findBestProductMatch,
+  findImmediateEnterMatch,
   parseProductSearchMode,
   productSearchPlaceholder,
   ProductSearchMode,
-  resolveProductBySearchMode
+  serialsMatch
 } from '../../../core/utils/product-search';
 import { mapNamedOptions, SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { TxnBrowseProduct } from '../shared/txn-product-browse.component';
@@ -64,10 +69,38 @@ interface ProductOption {
   productName: string;
   sku: string;
   sellingPrice: number;
+  purchaseCost: number;
+  lastGrossCost?: number;
+  lastTpPercent?: number;
+  lastExtraPerUnit?: number;
+  lastRetailPrice?: number;
+  piecesPerBox?: number;
+  piecesPerPack?: number;
+  packsPerBox?: number;
   currentStock: number;
   shortKey?: string | null;
   serialNo?: string | null;
+  /** Open purchase lot — one picker row per batch when packing sale is on. */
+  inventoryLayerId?: number;
+  /** Same box cost / TP / extra / retail — stock merged on sale picker. */
+  batchGroupKey?: string;
+  /** Gross cost per box from that purchase (as on purchase bill, before TP). */
+  layerBoxCost?: number;
+  layerTpPercent?: number;
+  layerExtraPerBox?: number;
 }
+
+interface ProductSaleBatch {
+  inventoryLayerId: number;
+  receivedDate: string;
+  remainingQuantity: number;
+  retailPrice: number;
+  unitCost: number;
+  leftover?: number;
+}
+
+type SaleUnit = 'piece' | 'pack' | 'box';
+type SaleLineField = 'saleUnit' | 'quantity' | 'unitPrice' | 'discountAmount';
 
 interface NamedOption {
   id: number;
@@ -94,6 +127,11 @@ export class SalesComponent implements OnInit, OnDestroy {
   products: ProductOption[] = [];
   /** Survives typeahead list swaps — stock / labels for lines already on the sale. */
   private readonly productCache = new Map<number, ProductOption>();
+  /** FIFO purchase lots (remaining + packet retail) for packing / batch pricing. */
+  private readonly batchCache = new Map<number, ProductSaleBatch[]>();
+  /** Picker rows keyed by product or lot (L123). */
+  private readonly pickerOptionCache = new Map<string, ProductOption>();
+  private applyingBatchQty = false;
   customers: NamedOption[] = [];
   locations: NamedOption[] = [];
   paymentMethods: PaymentMethodOption[] = [];
@@ -111,10 +149,12 @@ export class SalesComponent implements OnInit, OnDestroy {
   autoPrintSaleReceipt = true;
   selectedCustomerBalance: number | null = null;
   private readonly clientProfile = inject(ClientProfileService);
+  private readonly branding = inject(CompanyBrandingService);
   allowNegativeStock = false;
   pendingPrintSaleId: number | null = null;
 
   loading = false;
+  exporting = false;
   saving = false;
   loadingLookups = false;
   loadingDetail = false;
@@ -142,6 +182,7 @@ export class SalesComponent implements OnInit, OnDestroy {
   billSearchResults: SaleListItem[] = [];
   deleting = false;
   private readonly billSearch$ = new Subject<string>();
+  private readonly listReload$ = new Subject<void>();
   /** Original sold qty by product — credited back into stock checks while editing. */
   private readonly editOriginalQtyByProduct = new Map<number, number>();
   /** This bill's posted remaining — subtracted from customer balance while editing so it is not double-counted. */
@@ -155,20 +196,28 @@ export class SalesComponent implements OnInit, OnDestroy {
   /** Digital PDF receipt preview (view first, then share). */
   showPdfReceiptPreview = false;
   pdfReceiptLoading = false;
+  pdfReceiptError = '';
   pdfReceiptUrl: SafeResourceUrl | null = null;
   private pdfReceiptObjectUrl: string | null = null;
   pdfReceiptBlob: Blob | null = null;
   pdfReceiptFilename = '';
   pdfReceiptShareText = '';
   pdfReceiptSharing = false;
+  private readonly pdfPreviewCancel$ = new Subject<void>();
+  private pdfPreviewSeq = 0;
 
   paymentMode: PaymentMode = 'cash';
   partialPayAmount = 0;
   private lastSyncedGrandTotal = 0;
+  /** Book layout: keep Received = amount due until the cashier edits Received. */
+  private receivedAmountTouched = false;
   private suppressReceivedSync = false;
   productSearch = '';
   productPickerOpen = false;
   highlightedProductIndex = -1;
+  /** Query the open dropdown was loaded for. Enter must not use a stale list. */
+  private productSearchApplied = '';
+  private productPickerUsedKeyboard = false;
   productBrowseOpen = false;
   productsLoading = false;
   private readonly destroy$ = new Subject<void>();
@@ -176,6 +225,7 @@ export class SalesComponent implements OnInit, OnDestroy {
   private suppressDraftPersist = false;
   pausedSalesList: TxnHoldDraft<SaleHoldFormValue>[] = [];
   private readonly productQuery$ = new Subject<string>();
+  private readonly customerQuery$ = new Subject<string>();
   resolvingProductSearch = false;
   lineProductPickerStyle: Record<string, string> = {};
 
@@ -229,13 +279,15 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    this.bindProductTypeahead();
+    this.bindCustomerTypeahead();
     this.loadLookups();
     this.loadAppSettings();
     this.loadCompanyProfile();
     this.clientProfile.load();
-    this.bindProductTypeahead();
     this.bindCustomerBalance();
     this.bindBillSearch();
+    this.bindListReload();
     this.refreshPausedSales();
     this.txnHold.draftsChanged$.pipe(takeUntil(this.destroy$)).subscribe(() => this.refreshPausedSales());
     this.route.queryParams.pipe(takeUntil(this.destroy$)).subscribe(() => this.resolveViewFromRoute());
@@ -246,6 +298,14 @@ export class SalesComponent implements OnInit, OnDestroy {
       )
       .subscribe(() => this.onSalesRouteActivated());
     document.addEventListener('keydown', this.onQtyPriceArrowCapture, true);
+    this.form.get('locationId')?.valueChanges.pipe(
+      distinctUntilChanged(),
+      takeUntil(this.destroy$)
+    ).subscribe(() => {
+      this.batchCache.clear();
+      this.pickerOptionCache.clear();
+      if (this.showForm) this.reloadProductBrowse();
+    });
   }
 
   /** Menu → Sales reuses the route; queryParams may not emit again. */
@@ -281,6 +341,258 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   get showDiscountTax(): boolean {
     return this.clientProfile.showDiscountTax();
+  }
+
+  get showLineDiscount(): boolean {
+    return this.clientProfile.showLineDiscount();
+  }
+
+  get isPercentLineDiscount(): boolean {
+    return this.clientProfile.isPercentLineDiscount();
+  }
+
+  get showLineCost(): boolean {
+    return this.clientProfile.showLineCost() || this.showPurchasePacking;
+  }
+
+  get showPurchasePacking(): boolean {
+    return this.clientProfile.showPurchaseTpExtraDiscount();
+  }
+
+  /** Live bill profit on the sale form when profit is enabled in settings. */
+  get showBillProfit(): boolean {
+    return this.showProfit;
+  }
+
+  /** Each purchase lot sells at its own Retail (the price printed on the packet). */
+  get useBatchRetail(): boolean {
+    return this.showPurchasePacking || this.clientProfile.isPurchaseBatchPricing();
+  }
+
+  get lineDiscHeader(): string {
+    return this.isPercentLineDiscount ? 'Disc %' : 'Disc Rs';
+  }
+
+  productPack(productId: number | null | undefined): number {
+    if (!productId) return 1;
+    const p = this.productCache.get(Number(productId)) ?? this.products.find(x => x.productId === productId);
+    const piecesPerPack = Math.max(1, Number(p?.piecesPerPack || 1));
+    const packsPerBox = Math.max(1, Number(p?.packsPerBox || 1));
+    const stored = Math.max(1, Number(p?.piecesPerBox || 0));
+    const computed = piecesPerPack * packsPerBox;
+    return Math.max(stored, computed, 1);
+  }
+
+  productPiecesPerPack(productId: number | null | undefined): number {
+    if (!productId) return 1;
+    const p = this.productCache.get(Number(productId)) ?? this.products.find(x => x.productId === productId);
+    const n = Number(p?.piecesPerPack || 1);
+    return n < 1 ? 1 : n;
+  }
+
+  productPacksPerBox(productId: number | null | undefined): number {
+    if (!productId) return 1;
+    const p = this.productCache.get(Number(productId)) ?? this.products.find(x => x.productId === productId);
+    const n = Number(p?.packsPerBox || 1);
+    return n < 1 ? 1 : n;
+  }
+
+  private saleUnitFactor(productId: number | null | undefined, unit: string): number {
+    const u = String(unit || 'piece');
+    if (u === 'pack') return this.productPiecesPerPack(productId);
+    if (u === 'box') return this.productPack(productId);
+    return 1;
+  }
+
+  lineCanSellPack(index: number): boolean {
+    if (!this.showPurchasePacking) return false;
+    const productId = this.lines.at(index)?.get('productId')?.value;
+    return this.productPiecesPerPack(productId) > 1;
+  }
+
+  lineCanSellBox(index: number): boolean {
+    if (!this.showPurchasePacking) return false;
+    return this.productPack(this.lines.at(index)?.get('productId')?.value) > 1;
+  }
+
+  lineHasSaleUnits(index: number): boolean {
+    return this.lineCanSellPack(index) || this.lineCanSellBox(index);
+  }
+
+  /** Show Pack/Box buttons whenever packing feature is on (even if product not configured yet). */
+  showSaleUnitChooser(index: number): boolean {
+    return this.showPurchasePacking && !!this.lines.at(index)?.get('productId')?.value;
+  }
+
+  lineSaleUnit(index: number): SaleUnit {
+    const raw = String(this.lines.at(index)?.get('saleUnit')?.value || 'piece');
+    if (raw === 'pack' || raw === 'box') return raw;
+    return 'piece';
+  }
+
+  lineSaleUnitLabel(index: number): string {
+    const u = this.lineSaleUnit(index);
+    if (u === 'pack') return 'Packet';
+    if (u === 'box') return 'Box';
+    return 'Piece';
+  }
+
+  /**
+   * Purchase and stock adjustment already store cost and retail per piece.
+   * Do not divide by pieces-per-box again (39 per piece in a 64-pack was becoming 0.61).
+   */
+  private asPerPiece(amount: number, _productId: number | null): number {
+    return amount > 0 ? amount : 0;
+  }
+
+  private productCostPerPiece(productId: number | null): number {
+    return this.asPerPiece(this.productCost(productId), productId);
+  }
+
+  linePurchaseBreakdown(index: number): { gross: number; net: number; tp: number; extra: number; tpPercent: number } {
+    const line = this.lines.at(index);
+    const empty = { gross: 0, net: 0, tp: 0, extra: 0, tpPercent: 0 };
+    if (!line) return empty;
+    const productId = Number(line.get('productId')?.value || 0);
+    if (!productId) return empty;
+    const factor = this.saleUnitFactor(productId, this.lineSaleUnit(index));
+    const layerOpt = this.getLinePickerOption(index);
+    if (layerOpt && Number(layerOpt.layerBoxCost || 0) > 0) {
+      const pack = this.productPack(productId);
+      const tpPercent = Math.min(100, Math.max(0, Number(layerOpt.layerTpPercent || 0)));
+      const extraEach = pack > 1
+        ? Math.round((Number(layerOpt.layerExtraPerBox || 0) / pack) * 10000) / 10000
+        : Number(layerOpt.layerExtraPerBox || 0);
+      const grossEach = pack > 1
+        ? Math.round((Number(layerOpt.layerBoxCost) / pack) * 10000) / 10000
+        : Number(layerOpt.layerBoxCost);
+      const gross = Math.round(grossEach * factor * 100) / 100;
+      const tp = Math.round(gross * tpPercent / 100 * 100) / 100;
+      const extra = Math.round(extraEach * factor * 100) / 100;
+      const net = Math.round((gross - tp - extra) * 100) / 100;
+      return { gross, net, tp, extra, tpPercent };
+    }
+    const lot = this.lineOpenBatch(index);
+    if (lot && Number(lot.unitCost) > 0) {
+      const net = Math.round(this.asPerPiece(Number(lot.unitCost), productId) * factor * 100) / 100;
+      return { gross: net, net, tp: 0, extra: 0, tpPercent: 0 };
+    }
+    const p = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
+    const tpPercent = Math.min(100, Math.max(0, Number(p?.lastTpPercent || 0)));
+    const extraEach = this.asPerPiece(Number(p?.lastExtraPerUnit || 0), productId);
+    let grossEach = this.asPerPiece(Number(p?.lastGrossCost || 0), productId);
+    if (grossEach <= 0) {
+      const netEach = this.productCostPerPiece(productId);
+      grossEach = tpPercent > 0 && tpPercent < 100
+        ? Math.round((netEach / (1 - tpPercent / 100)) * 10000) / 10000
+        : netEach + extraEach;
+    }
+    const gross = Math.round(grossEach * factor * 100) / 100;
+    const tp = Math.round(gross * tpPercent / 100 * 100) / 100;
+    const extra = Math.round(extraEach * factor * 100) / 100;
+    const net = Math.round((gross - tp - extra) * 100) / 100;
+    return { gross, net, tp, extra, tpPercent };
+  }
+
+  /** Net purchase cost after TP + Extra, for the selected sale unit. */
+  lineNetCost(index: number): number {
+    return this.linePurchaseBreakdown(index).net;
+  }
+
+  private lineUnitShort(index: number): string {
+    const u = this.lineSaleUnitLabel(index);
+    if (u === 'Piece') return 'pc';
+    if (u === 'Packet') return 'pkt';
+    if (u === 'Box') return 'box';
+    return u.toLowerCase();
+  }
+
+  private lineRetailForUnit(index: number): number {
+    const productId = Number(this.lines.at(index)?.get('productId')?.value || 0);
+    if (!productId) return 0;
+    const factor = this.saleUnitFactor(productId, this.lineSaleUnit(index));
+    return Math.round(this.lineRetailPerPiece(index) * factor * 100) / 100;
+  }
+
+  private priceMatchesAnyUnitRetail(index: number, price: number): boolean {
+    const productId = Number(this.lines.at(index)?.get('productId')?.value || 0);
+    const perPiece = this.lineRetailPerPiece(index);
+    if (!productId || !(perPiece > 0) || !(price > 0)) return false;
+    return (['piece', 'pack', 'box'] as SaleUnit[]).some(unit => {
+      const retail = Math.round(perPiece * this.saleUnitFactor(productId, unit) * 100) / 100;
+      return Math.abs(price - retail) <= 0.02;
+    });
+  }
+
+  linePurchaseCostText(index: number): string {
+    const u = this.lineUnitShort(index);
+    const b = this.linePurchaseBreakdown(index);
+    const parts: string[] = [];
+
+    parts.push(`Buy ${b.gross.toFixed(2)}/${u}`);
+    if (b.tpPercent > 0) {
+      parts.push(`TP ${b.tp.toFixed(2)} (${b.tpPercent}%)`);
+    }
+    if (b.extra > 0.009) {
+      parts.push(`Extra ${b.extra.toFixed(2)}`);
+    }
+    if (b.gross > b.net + 0.009) {
+      parts.push(`After disc ${b.net.toFixed(2)}/${u}`);
+    }
+
+    const retail = this.lineRetailForUnit(index);
+    if (retail > 0) {
+      parts.push(`Retail ${retail.toFixed(2)}/${u}`);
+    }
+
+    const salePrice = Number(this.lines.at(index)?.get('unitPrice')?.value || 0);
+    if (salePrice > 0) {
+      parts.push(`Sale ${salePrice.toFixed(2)}/${u}`);
+    }
+
+    return parts.join(' · ');
+  }
+
+  setLineSaleUnit(index: number, unit: SaleUnit): void {
+    const line = this.lines.at(index);
+    if (!line) return;
+    if (unit === 'pack' && !this.lineCanSellPack(index)) {
+      this.errorMessage = 'Packet is off until product has Pieces/packet (Setup → Products).';
+      line.patchValue({ saleUnit: 'piece' });
+      this.applyRetailPriceForUnit(index);
+      return;
+    }
+    if (unit === 'box' && !this.lineCanSellBox(index)) {
+      this.errorMessage = 'Box is off until product has Packets/box (Setup → Products).';
+      line.patchValue({ saleUnit: 'piece' });
+      this.applyRetailPriceForUnit(index);
+      return;
+    }
+    this.errorMessage = '';
+    const currentPrice = Number(line.get('unitPrice')?.value || 0);
+    const keepTypedPrice = currentPrice > 0 && !this.priceMatchesAnyUnitRetail(index, currentPrice);
+    line.patchValue({ saleUnit: unit });
+    if (keepTypedPrice) {
+      // Changing Piece/Packet/Box is not extra qty — keep one row and the typed price.
+      this.writeLineFieldInput(index, 'unitPrice', currentPrice);
+      this.syncLineDiscountFromPercent(index);
+    } else {
+      this.applyRetailPriceForUnit(index);
+    }
+    this.refreshStockWarning();
+  }
+
+  onSaleUnitChanged(index: number): void {
+    this.setLineSaleUnit(index, this.lineSaleUnit(index));
+  }
+
+  linePieceQty(line: {
+    productId?: number | null;
+    quantity?: number;
+    saleUnit?: string;
+  }): number {
+    const qty = Number(line.quantity || 0);
+    return qty * this.saleUnitFactor(line.productId, String(line.saleUnit || 'piece'));
   }
 
   get canGoPreviousBill(): boolean {
@@ -340,6 +652,8 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     document.removeEventListener('keydown', this.onQtyPriceArrowCapture, true);
+    this.pdfPreviewCancel$.next();
+    this.pdfPreviewCancel$.complete();
     this.closePdfReceiptPreview();
     this.hydrateCancel$.next();
     this.hydrateCancel$.complete();
@@ -424,11 +738,15 @@ export class SalesComponent implements OnInit, OnDestroy {
     return this.txnHold.getOppositeDraftHint('sale');
   }
 
+  get canPauseCurrentBill(): boolean {
+    return !this.saving && !this.showSaveConfirm && !this.editingSaleId
+      && (this.filledLineIndices.length > 0 || this.hasDraftContent());
+  }
+
   private hasDraftContent(): boolean {
     if (this.filledLineIndices.length > 0) return true;
     const v = this.form.getRawValue() as SaleHoldFormValue;
     if (v.customerId || this.pendingCustomerName?.trim()) return true;
-    if (Number(v.discountAmount) || Number(v.taxAmount)) return true;
     if ((v.remarks || '').trim()) return true;
     return false;
   }
@@ -444,25 +762,10 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   private buildDraftPayload(): Omit<TxnHoldDraft<SaleHoldFormValue>, 'id' | 'heldAt'> | null {
-    if (!this.hasDraftContent() && this.filledLineIndices.length === 0) return null;
+    const lines = this.collectFilledSaleLines();
+    if (!lines.length) return null;
 
     const v = this.form.getRawValue() as SaleHoldFormValue;
-    const lines = (v.lines ?? [])
-      .filter(l => !!l.productId && Number(l.quantity) > 0)
-      .map(l => {
-        const productId = Number(l.productId);
-        const p = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
-        return {
-          ...l,
-          productId,
-          productName: p?.productName ?? l.productName,
-          sku: p?.sku ?? l.sku,
-          currentStock: p?.currentStock ?? l.currentStock,
-          shortKey: p?.shortKey ?? l.shortKey,
-          serialNo: p?.serialNo ?? l.serialNo
-        };
-      });
-    if (!lines.length && !this.hasDraftContent()) return null;
 
     const customerName = this.pendingCustomerName?.trim()
       || (v.customerId ? this.customers.find(c => c.id === Number(v.customerId))?.name ?? 'Customer' : 'Walk-in');
@@ -635,7 +938,11 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   get productSearchPlaceholderText(): string {
-    return productSearchPlaceholder(this.productSearchMode);
+    return productSearchPlaceholder(this.productSearchMode, this.clientProfile.productSerialSearchWord());
+  }
+
+  get productSerialSearchWord(): string {
+    return this.clientProfile.usesShortNameForSerial() ? 'short name' : 'serial';
   }
 
   get pickerProducts(): ProductOption[] {
@@ -652,12 +959,38 @@ export class SalesComponent implements OnInit, OnDestroy {
       .filter(p => this.hasSellableStock(p))
       .map(p => ({
         productId: p.productId,
-        productName: p.productName,
+        inventoryLayerId: p.inventoryLayerId ?? 0,
+        batchGroupKey: p.batchGroupKey,
+        productName: p.inventoryLayerId || p.batchGroupKey
+          ? `${p.productName} · ${this.productPickerMeta(p)}`
+          : p.productName,
         sku: p.sku,
         serialNo: p.serialNo ?? null,
         stock: p.currentStock,
-        price: p.sellingPrice
+        price: this.pickerDisplayPrice(p)
       }));
+  }
+
+  productPickerMeta(p: ProductOption): string {
+    if (!p.inventoryLayerId && !p.batchGroupKey) return '';
+    const pack = this.productPack(p.productId);
+    const pieceRetail = Number(p.lastRetailPrice || 0);
+    const boxCost = Number(p.layerBoxCost || 0);
+    // Purchase rows have a box cost, so show the carton price. Stock adjustments are already per piece.
+    const retailShown = boxCost > 0 && pack > 1
+      ? Math.round(pieceRetail * pack * 100) / 100
+      : pieceRetail;
+    const costShown = boxCost > 0 ? boxCost : Number(p.purchaseCost || 0);
+    return `Cost ${costShown.toFixed(0)} · Retail ${retailShown.toFixed(0)} · Stock ${p.currentStock} pc`;
+  }
+
+  pickerDisplayPrice(p: ProductOption): number {
+    const retail = Number(p.lastRetailPrice || p.sellingPrice || 0);
+    const pack = this.productPack(p.productId);
+    if (this.showPurchasePacking && pack > 1 && Number(p.layerBoxCost || 0) > 0) {
+      return Math.round(retail * pack * 100) / 100;
+    }
+    return retail;
   }
 
   get customerSelectOptions(): SearchableSelectOption[] {
@@ -726,6 +1059,22 @@ export class SalesComponent implements OnInit, OnDestroy {
     return Number(this.form.get('taxAmount')?.value || 0);
   }
 
+  lineCostAmount(index: number): number {
+    const line = this.lines.at(index);
+    if (!line || this.isTrailingEmptyRow(index) || !this.isLineFilled(line.value)) return 0;
+    const qty = Number(line.get('quantity')?.value || 0);
+    return Math.round(this.linePurchaseBreakdown(index).net * qty * 100) / 100;
+  }
+
+  get billCost(): number {
+    return this.filledLineIndices.reduce((sum, i) => sum + this.lineCostAmount(i), 0);
+  }
+
+  /** Sale (after line + bill discount, before tax) minus net purchase cost. */
+  get billProfit(): number {
+    return Math.round((this.subTotal - this.invoiceDiscount - this.billCost) * 100) / 100;
+  }
+
   get previousBalanceAmount(): number {
     const current = Number(this.selectedCustomerBalance ?? 0);
     if (!this.editingSaleId || this.editOriginalBalanceAmount <= 0) return current;
@@ -754,6 +1103,7 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   get paidTotal(): number {
+    if (this.paymentMode === 'credit') return 0;
     if (this.amountReceived <= 0.009) return 0;
     return Math.min(this.amountReceived, this.grandTotal);
   }
@@ -788,8 +1138,14 @@ export class SalesComponent implements OnInit, OnDestroy {
   createLine() {
     return this.fb.group({
       productId: [null as number | null],
+      selectedName: [''],
+      inventoryLayerId: [null as number | null],
+      batchGroupKey: [null as string | null],
       quantity: [1, [Validators.min(0.0001)]],
-      unitPrice: [0, [Validators.min(0)]]
+      unitPrice: [0, [Validators.min(0)]],
+      discountAmount: [0, [Validators.min(0)]],
+      discountPercent: [0, [Validators.min(0)]],
+      saleUnit: ['piece' as SaleUnit]
     });
   }
 
@@ -808,27 +1164,86 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   onQuantityChanged(index: number): void {
+    this.syncLineDiscountFromPercent(index);
     this.ensureTrailingEmptyLine();
     this.refreshStockWarning();
+    void this.syncBatchPricing(index);
   }
 
-  /** Total qty for a product across all sale lines. */
+  /** Total qty in pieces for a product across all sale lines. */
   totalQtyForProduct(productId: number): number {
     if (!productId) return 0;
     let sum = 0;
     for (let i = 0; i < this.lines.length; i++) {
       if (this.isTrailingEmptyRow(i)) continue;
-      if (Number(this.lines.at(i).get('productId')?.value) === productId) {
-        sum += Number(this.lines.at(i).get('quantity')?.value || 0);
+      const line = this.lines.at(i).value;
+      if (Number(line.productId) === productId) {
+        sum += this.linePieceQty(line);
       }
     }
     return sum;
   }
 
+  totalQtyForLayer(inventoryLayerId: number): number {
+    if (!inventoryLayerId) return 0;
+    let sum = 0;
+    for (let i = 0; i < this.lines.length; i++) {
+      if (this.isTrailingEmptyRow(i)) continue;
+      const line = this.lines.at(i).value;
+      if (Number(line.inventoryLayerId) === inventoryLayerId) {
+        sum += this.linePieceQty(line);
+      }
+    }
+    return sum;
+  }
+
+  totalQtyForBatchGroup(productId: number, batchGroupKey: string): number {
+    const gk = batchGroupKey.trim();
+    if (!productId || !gk) return 0;
+    let sum = 0;
+    for (let i = 0; i < this.lines.length; i++) {
+      if (this.isTrailingEmptyRow(i)) continue;
+      const line = this.lines.at(i).value;
+      if (Number(line.productId) !== productId) continue;
+      if (String(line.batchGroupKey || '').trim() !== gk) continue;
+      sum += this.linePieceQty(line);
+    }
+    return sum;
+  }
+
+  layerStockAvailable(inventoryLayerId: number): number {
+    const opt =
+      this.pickerOptionCache.get(`L${inventoryLayerId}`)
+      ?? this.products.find(p => p.inventoryLayerId === inventoryLayerId);
+    return Number(opt?.currentStock || 0);
+  }
+
+  batchGroupStockAvailable(productId: number, batchGroupKey: string): number {
+    const gk = batchGroupKey.trim();
+    if (!gk || !productId) return 0;
+    const opt =
+      this.pickerOptionCache.get(`G${productId}|${gk}`)
+      ?? this.products.find(p => p.productId === productId && p.batchGroupKey === gk);
+    return Number(opt?.currentStock || 0);
+  }
+
   isLineStockExceeded(index: number): boolean {
     if (this.allowNegativeStock || this.isTrailingEmptyRow(index)) return false;
-    const productId = Number(this.lines.at(index).get('productId')?.value);
+    const lineCtrl = this.lines.at(index);
+    const productId = Number(lineCtrl.get('productId')?.value);
     if (!productId) return false;
+    const layerId = Number(lineCtrl.get('inventoryLayerId')?.value || 0);
+    if (layerId > 0) {
+      const available = this.layerStockAvailable(layerId);
+      const needed = this.totalQtyForLayer(layerId);
+      return needed > available + 1e-9;
+    }
+    const groupKey = String(lineCtrl.get('batchGroupKey')?.value || '').trim();
+    if (groupKey) {
+      const available = this.batchGroupStockAvailable(productId, groupKey);
+      const needed = this.totalQtyForBatchGroup(productId, groupKey);
+      return needed > available + 1e-9;
+    }
     const available = this.productStock(productId);
     const needed = this.totalQtyForProduct(productId);
     return needed > available + 1e-9;
@@ -879,13 +1294,21 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   onProductSearchInput(): void {
     this.productPickerOpen = true;
+    this.productPickerUsedKeyboard = false;
     this.productQuery$.next(this.productSearch.trim());
-    this.highlightedProductIndex = this.pickerProducts.length > 0 ? 0 : -1;
+    this.highlightedProductIndex = -1;
     this.scheduleLineProductPickerPosition();
   }
 
   onHeaderSelectOpenChange(open: boolean): void {
-    if (open) this.dismissProductPicker();
+    if (open) {
+      this.dismissProductPicker();
+      if (!this.customers.length) this.customerQuery$.next('');
+    }
+  }
+
+  onCustomerSearch(query: string): void {
+    this.customerQuery$.next(query);
   }
 
   private dismissProductPicker(): void {
@@ -940,9 +1363,13 @@ export class SalesComponent implements OnInit, OnDestroy {
     };
   }
 
-  private findLocalProduct(query: string): ProductOption | undefined {
-    const match = resolveProductBySearchMode(this.products, query, this.productSearchMode);
-    if (!match || !this.hasSellableStock(match)) return undefined;
+  private findLocalProduct(query: string, pool: ProductOption[] = this.products): ProductOption | undefined {
+    const match = findBestProductMatch(pool, query, this.productSearchMode);
+    if (!match) return undefined;
+    if (this.productSearchMode !== 'Name' && serialsMatch(match.serialNo, query)) {
+      return match;
+    }
+    if (!this.hasSellableStock(match)) return undefined;
     return match;
   }
 
@@ -952,6 +1379,7 @@ export class SalesComponent implements OnInit, OnDestroy {
       if (this.productPickerOpen) {
         const list = this.pickerProducts;
         if (!list.length) return;
+        this.productPickerUsedKeyboard = true;
         this.highlightedProductIndex =
           this.highlightedProductIndex < 0 ? 0 : Math.min(this.highlightedProductIndex + 1, list.length - 1);
         this.scrollPickerHighlightIntoView();
@@ -970,6 +1398,7 @@ export class SalesComponent implements OnInit, OnDestroy {
       if (this.productPickerOpen) {
         const list = this.pickerProducts;
         if (!list.length) return;
+        this.productPickerUsedKeyboard = true;
         this.highlightedProductIndex = Math.max(this.highlightedProductIndex - 1, 0);
         this.scrollPickerHighlightIntoView();
         return;
@@ -991,6 +1420,7 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   private openProductPicker(): void {
     this.productPickerOpen = true;
+    this.productPickerUsedKeyboard = false;
     const q = this.productSearch.trim();
     if (q) {
       this.productQuery$.next(q);
@@ -1021,31 +1451,64 @@ export class SalesComponent implements OnInit, OnDestroy {
     event.stopPropagation();
 
     const list = this.pickerProducts;
-    if (list.length) {
-      const pickIdx = this.highlightedProductIndex >= 0 ? this.highlightedProductIndex : 0;
-      this.addProductFromPicker(list[pickIdx]);
-      return;
-    }
-
     const q = this.productSearch.trim();
-    if (!q) {
-      if (this.filledLineIndices.length > 0) {
-        this.activeLineIndex = null;
-        this.focusAfterLines();
+
+    // Arrow keys chose a row. The mouse resting on the list must not.
+    if (this.productPickerUsedKeyboard && this.productPickerOpen && list.length) {
+      const pickIdx = this.highlightedProductIndex >= 0 ? this.highlightedProductIndex : 0;
+      const chosen = list[pickIdx];
+      if (chosen) this.addProductFromPicker(chosen);
+      return;
+    }
+
+    if (q) {
+      const fresh = this.productSearchApplied === q;
+      const pool = fresh && list.length ? list : this.products;
+      const exact =
+        findImmediateEnterMatch(pool, q, this.productSearchMode) ??
+        findImmediateEnterMatch(this.products, q, this.productSearchMode);
+      if (exact) {
+        this.addProductFromPicker(exact);
+        return;
       }
+
+      if (fresh) {
+        const best = findBestProductMatch(list, q, this.productSearchMode);
+        if (best) {
+          this.addProductFromPicker(best);
+          return;
+        }
+        if (list.length) {
+          this.highlightedProductIndex = -1;
+          this.productPickerOpen = true;
+          this.errorMessage = `Several products match "${q}". Pick the correct one from the list.`;
+          this.scheduleLineProductPickerPosition();
+          return;
+        }
+      }
+
+      this.resolveProductSearchAndAdd();
       return;
     }
 
-    const local = this.findLocalProduct(q);
-    if (local) {
-      this.addProductFromPicker(local);
+    if (this.productPickerOpen && list.length) {
+      const pickIdx = this.highlightedProductIndex >= 0 ? this.highlightedProductIndex : 0;
+      const chosen = list[pickIdx];
+      if (chosen) this.addProductFromPicker(chosen);
       return;
     }
 
-    this.resolveProductSearchAndAdd();
+    if (this.filledLineIndices.length > 0) {
+      this.activeLineIndex = null;
+      this.focusAfterLines();
+    }
   }
 
   addProductFromPicker(product: ProductOption): void {
+    void this.addProductFromPickerAsync(product);
+  }
+
+  private async addProductFromPickerAsync(product: ProductOption): Promise<void> {
     const productId = Number(product.productId);
     if (!productId) {
       this.errorMessage = 'Could not add product — invalid product id.';
@@ -1054,9 +1517,27 @@ export class SalesComponent implements OnInit, OnDestroy {
 
     this.rememberProduct(product);
     this.commitActiveLineField();
-    const existingIdx = this.lines.controls.findIndex(
-      (c, i) => !this.isTrailingEmptyRow(i) && Number(c.get('productId')?.value) === productId
-    );
+    const layerId = Number(product.inventoryLayerId || 0);
+    const groupKey = this.useBatchRetail ? this.batchGroupKeyFromProduct(product) : '';
+    let existingIdx = -1;
+    if (this.useBatchRetail) {
+      if (layerId > 0) {
+        existingIdx = this.findLineToIncrement(productId, layerId);
+      } else if (groupKey) {
+        existingIdx = this.findLineToIncrementByGroup(productId, groupKey);
+      }
+    }
+    if (existingIdx < 0) {
+      existingIdx = this.lines.controls.findIndex((c, i) => {
+        if (this.isTrailingEmptyRow(i)) return false;
+        if (Number(c.get('productId')?.value) !== productId) return false;
+        if (groupKey) {
+          return String(c.get('batchGroupKey')?.value || '').trim() === groupKey;
+        }
+        if (layerId > 0) return Number(c.get('inventoryLayerId')?.value) === layerId;
+        return !Number(c.get('inventoryLayerId')?.value) && !String(c.get('batchGroupKey')?.value || '').trim();
+      });
+    }
     if (existingIdx < 0 && !this.hasSellableStock(product)) {
       this.notifyProductNotAdded(product);
       return;
@@ -1069,26 +1550,44 @@ export class SalesComponent implements OnInit, OnDestroy {
       const nextQty = Number(line.get('quantity')?.value || 0) + 1;
       line.get('quantity')?.setValue(nextQty);
       this.writeLineFieldInput(existingIdx, 'quantity', nextQty);
-      this.dismissProductPicker();
-      this.refreshStockWarning();
-      this.cdr.detectChanges();
-      this.focusLineAfterAdd(existingIdx);
-      return;
+      this.applyRetailPriceForUnit(existingIdx);
+    this.dismissProductPicker();
+    this.refreshStockWarning();
+    void this.syncBatchPricing(existingIdx);
+    this.syncPaymentsFromMode();
+    this.cdr.detectChanges();
+    this.focusLineAfterAdd(existingIdx);
+    return;
     }
 
+    this.ensureTrailingEmptyLine();
     const emptyIdx = this.lines.controls.findIndex((_, i) => this.isTrailingEmptyRow(i));
     const idx = emptyIdx >= 0 ? emptyIdx : this.lines.length - 1;
-    this.lines.at(idx).patchValue({
+    const row = this.lines.at(idx);
+    if (!row) {
+      this.errorMessage = 'Could not add product. Please try again.';
+      return;
+    }
+    row.patchValue({
       productId,
+      selectedName: product.productName,
+      inventoryLayerId: layerId > 0 ? layerId : null,
+      batchGroupKey: groupKey || null,
       quantity: 1,
-      unitPrice: Number(product.sellingPrice) || 0
+      unitPrice: Number(product.sellingPrice) || 0,
+      discountAmount: 0,
+      discountPercent: 0,
+      saleUnit: 'piece'
     });
+    this.applyRetailPriceForUnit(idx);
+    this.writeLineFieldInput(idx, 'unitPrice', Number(row.get('unitPrice')?.value || 0));
     this.ensureTrailingEmptyLine();
     this.dismissProductPicker();
     this.refreshStockWarning();
+    this.syncPaymentsFromMode();
     this.cdr.detectChanges();
     this.focusLineAfterAdd(idx);
-    if (!(Number(product.sellingPrice) > 0)) {
+    if (!(this.lineRetailPerPiece(idx) > 0)) {
       this.errorMessage = `${product.productName} was added, but selling price is 0. Type the price.`;
     }
   }
@@ -1104,39 +1603,58 @@ export class SalesComponent implements OnInit, OnDestroy {
 
     this.resolvingProductSearch = true;
     this.errorMessage = '';
-    this.api
-      .get<PaginatedList<Record<string, unknown>>>('/products', {
-        search: q,
-        pageSize: ListPagination.pickerSearchPageSize,
-        searchMode: this.productSearchMode
-      })
+    this.fetchPickerProducts(q)
       .pipe(finalize(() => (this.resolvingProductSearch = false)))
       .subscribe({
-        next: res => {
-          const items = (res.data?.items ?? [])
-            .map(item => this.mapProduct(item))
-            .filter((p): p is ProductOption => p !== null);
-          this.rememberProducts(items);
-          for (const p of items) {
-            if (!this.products.some(x => x.productId === p.productId)) {
-              this.products.push(p);
-            }
-          }
-          this.highlightedProductIndex = items.length > 0 ? 0 : -1;
-          const match = this.findLocalProduct(q) ?? items.find(p => this.hasSellableStock(p));
+        next: items => {
+          this.productSearchApplied = q;
+          this.setProducts(items);
+          this.productPickerOpen = true;
+          this.productPickerUsedKeyboard = false;
+          const match = findBestProductMatch(items, q, this.productSearchMode);
           if (match) {
             this.addProductFromPicker(match);
             return;
           }
+          this.highlightedProductIndex = -1;
+          this.scheduleLineProductPickerPosition();
           this.errorMessage = items.length
-            ? `No stock for "${q}".`
+            ? `Several products match "${q}". Pick the correct one from the list or type the full name.`
             : `No product found for "${q}".`;
         },
         error: () => (this.errorMessage = `No product found for "${q}".`)
       });
   }
 
-  onLineEnter(index: number, field: 'quantity' | 'unitPrice'): void {
+  private lineFieldOrder(index?: number): SaleLineField[] {
+    const rest: SaleLineField[] = this.showLineDiscount
+      ? ['quantity', 'unitPrice', 'discountAmount']
+      : ['quantity', 'unitPrice'];
+    if (this.showPurchasePacking && (index == null || this.showSaleUnitChooser(index))) {
+      return ['saleUnit', ...rest];
+    }
+    return rest;
+  }
+
+  private applyRetailPriceForUnit(index: number): void {
+    const line = this.lines.at(index);
+    if (!line) return;
+    const productId = Number(line.get('productId')?.value || 0);
+    const retail = this.lineRetailPerPiece(index);
+    if (!(retail > 0)) return;
+    const factor = this.saleUnitFactor(productId, this.lineSaleUnit(index));
+    const price = Math.round(retail * factor * 100) / 100;
+    line.patchValue({ unitPrice: price });
+    this.writeLineFieldInput(index, 'unitPrice', price);
+    this.syncLineDiscountFromPercent(index);
+  }
+
+  onLineEnter(index: number, field: SaleLineField): void {
+    if (field === 'saleUnit') {
+      this.activeLineIndex = index;
+      focusLineField(index, 'quantity');
+      return;
+    }
     if (field === 'quantity') {
       this.refreshStockWarning();
       if (this.isLineStockExceeded(index)) {
@@ -1146,6 +1664,12 @@ export class SalesComponent implements OnInit, OnDestroy {
       }
       this.activeLineIndex = index;
       focusLineField(index, this.linePriceField);
+      return;
+    }
+
+    if (field === 'unitPrice' && this.showLineDiscount) {
+      this.activeLineIndex = index;
+      focusLineField(index, 'discountAmount');
       return;
     }
 
@@ -1162,7 +1686,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.focusProductSearch();
   }
 
-  onLineTab(index: number, field: 'quantity' | 'unitPrice', event: Event): void {
+  onLineTab(index: number, field: SaleLineField, event: Event): void {
     const e = event as KeyboardEvent;
     if (e.shiftKey) return;
     e.preventDefault();
@@ -1170,9 +1694,7 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   onLineFieldKeydown(event: KeyboardEvent, index: number): void {
-    const field = ((event.target as HTMLElement).getAttribute('data-line-field') || 'quantity') as
-      | 'quantity'
-      | 'unitPrice';
+    const field = ((event.target as HTMLElement).getAttribute('data-line-field') || 'quantity') as SaleLineField;
 
     if (
       event.key === 'ArrowUp' ||
@@ -1211,7 +1733,7 @@ export class SalesComponent implements OnInit, OnDestroy {
       }
 
       const allowed =
-        /[0-9.]/.test(event.key) ||
+        /[0-9.,]/.test(event.key) ||
         (field === 'quantity' && (event.key === '+' || event.key === '=' || event.key === '-'));
       if (!allowed) {
         event.preventDefault();
@@ -1249,13 +1771,13 @@ export class SalesComponent implements OnInit, OnDestroy {
     if (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'ArrowLeft' && key !== 'ArrowRight') return;
     const target = event.target as HTMLElement | null;
     const field = target?.getAttribute?.('data-line-field');
-    if (field !== 'quantity' && field !== 'unitPrice') return;
+    if (field !== 'saleUnit' && field !== 'quantity' && field !== 'unitPrice' && field !== 'discountAmount') return;
     const index = Number(target?.getAttribute('data-line-index'));
     if (!Number.isFinite(index)) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    this.moveLineGrid(index, field, key);
+    this.moveLineGrid(index, field as SaleLineField, key);
   };
 
   private shouldLeaveNumberInput(event: KeyboardEvent): boolean {
@@ -1271,35 +1793,43 @@ export class SalesComponent implements OnInit, OnDestroy {
     return start === len && end === len;
   }
 
-  private moveLineGrid(index: number, field: 'quantity' | 'unitPrice', key: string): void {
+  private moveLineGrid(
+    index: number,
+    field: SaleLineField,
+    key: string
+  ): void {
     const filled = this.filledLineIndices;
     const pos = filled.indexOf(Number(index));
     if (pos < 0) return;
+    const fields = this.lineFieldOrder(index);
+    const fieldPos = fields.indexOf(field);
+    if (fieldPos < 0) return;
 
     if (key === 'ArrowLeft') {
-      if (field === 'unitPrice') {
+      if (fieldPos > 0) {
         this.activeLineIndex = index;
-        focusLineField(index, 'quantity');
+        focusLineField(index, fields[fieldPos - 1]);
         return;
       }
       if (pos > 0) {
         const prev = filled[pos - 1];
         this.activeLineIndex = prev;
-        focusLineField(prev, 'unitPrice');
+        const prevFields = this.lineFieldOrder(prev);
+        this.focusLineGridField(prev, prevFields[prevFields.length - 1] || 'quantity');
       }
       return;
     }
 
     if (key === 'ArrowRight') {
-      if (field === 'quantity') {
+      if (fieldPos < fields.length - 1) {
         this.activeLineIndex = index;
-        focusLineField(index, 'unitPrice');
+        this.focusLineGridField(index, fields[fieldPos + 1]);
         return;
       }
       if (pos < filled.length - 1) {
         const next = filled[pos + 1];
         this.activeLineIndex = next;
-        focusLineField(next, 'quantity');
+        this.focusLineGridField(next, this.lineFieldOrder(next)[0] || 'quantity');
         return;
       }
       this.focusProductSearch();
@@ -1310,7 +1840,7 @@ export class SalesComponent implements OnInit, OnDestroy {
       if (pos > 0) {
         const prev = filled[pos - 1];
         this.activeLineIndex = prev;
-        focusLineField(prev, field);
+        this.focusLineGridField(prev, field);
       }
       return;
     }
@@ -1319,11 +1849,17 @@ export class SalesComponent implements OnInit, OnDestroy {
       if (pos < filled.length - 1) {
         const next = filled[pos + 1];
         this.activeLineIndex = next;
-        focusLineField(next, field);
+        this.focusLineGridField(next, field);
         return;
       }
       this.focusProductSearch();
     }
+  }
+
+  private focusLineGridField(index: number, field: SaleLineField): void {
+    const fields = this.lineFieldOrder(index);
+    const dest = fields.includes(field) ? field : 'quantity';
+    focusLineField(index, dest);
   }
 
   onQuickFieldEnter(event: Event, field: string): void {
@@ -1338,7 +1874,12 @@ export class SalesComponent implements OnInit, OnDestroy {
   focusProductSearch(): void {
     const idx = this.trailingLineIndex;
     if (idx >= 0) this.activeLineIndex = idx;
-    focusTxnElement(this.lineProductSearchInputRef?.nativeElement);
+    const el = this.lineProductSearchInputRef?.nativeElement;
+    if (el?.isConnected) {
+      focusTxnElement(el);
+      return;
+    }
+    focusTxnSelector('#sale-line-product-search');
   }
 
   private beginProductSearchFromKey(key: string): void {
@@ -1362,28 +1903,52 @@ export class SalesComponent implements OnInit, OnDestroy {
     if (!el || el.tagName !== 'INPUT') return;
     const field = el.getAttribute('data-line-field');
     const index = Number(el.getAttribute('data-line-index'));
-    if ((field !== 'quantity' && field !== 'unitPrice') || !Number.isFinite(index)) return;
-    const num = Number(el.value);
-    if (!Number.isFinite(num)) return;
-    this.lines.at(index).get(field)?.setValue(num, { emitEvent: true });
+    if (
+      (field !== 'quantity' && field !== 'unitPrice' && field !== 'discountAmount')
+      || !Number.isFinite(index)
+    ) {
+      return;
+    }
+    const num = el.value.trim() === '' ? 0 : parseMoneyInput(el.value);
+    if (num == null) return;
+    const controlName = el.getAttribute('formcontrolname') || field;
+    this.lines.at(index).get(controlName)?.setValue(num, { emitEvent: true });
   }
 
-  private writeLineFieldInput(index: number, field: 'quantity' | 'unitPrice', value: number): void {
+  private writeLineFieldInput(
+    index: number,
+    field: 'quantity' | 'unitPrice' | 'discountAmount',
+    value: number
+  ): void {
     const el = document.querySelector<HTMLInputElement>(
       `[data-line-index="${index}"][data-line-field="${field}"]`
     );
-    if (el) el.value = String(value);
+    if (!el) return;
+    const controlName = el.getAttribute('formcontrolname');
+    const money = (field === 'unitPrice' || field === 'discountAmount') && controlName !== 'discountPercent';
+    el.value = money ? formatMoneyInput(value) : String(value);
   }
 
   private mapProduct(raw: Record<string, unknown>): ProductOption | null {
     const productId = Number(raw['productId'] ?? raw['ProductId'] ?? 0);
     const productName = String(raw['productName'] ?? raw['ProductName'] ?? '').trim();
     if (!productId || !productName) return null;
+    const lastPurchase = Number(raw['lastPurchaseCost'] ?? raw['LastPurchaseCost'] ?? 0);
+    const wac = Number(raw['weightedAverageCost'] ?? raw['WeightedAverageCost'] ?? 0);
+    const purchaseCost = Number(raw['purchaseCost'] ?? raw['PurchaseCost'] ?? 0);
     return {
       productId,
       productName,
       sku: String(raw['sku'] ?? raw['Sku'] ?? '').trim(),
       sellingPrice: Number(raw['sellingPrice'] ?? raw['SellingPrice'] ?? 0),
+      purchaseCost: lastPurchase > 0 ? lastPurchase : purchaseCost > 0 ? purchaseCost : wac,
+      lastGrossCost: Number(raw['lastGrossCost'] ?? raw['LastGrossCost'] ?? 0),
+      lastTpPercent: Number(raw['lastTpPercent'] ?? raw['LastTpPercent'] ?? 0),
+      lastExtraPerUnit: Number(raw['lastExtraPerUnit'] ?? raw['LastExtraPerUnit'] ?? 0),
+      lastRetailPrice: Number(raw['lastRetailPrice'] ?? raw['LastRetailPrice'] ?? 0),
+      piecesPerBox: Math.max(1, Number(raw['piecesPerBox'] ?? raw['PiecesPerBox'] ?? 1)),
+      piecesPerPack: Math.max(1, Number(raw['piecesPerPack'] ?? raw['PiecesPerPack'] ?? 1)),
+      packsPerBox: Math.max(1, Number(raw['packsPerBox'] ?? raw['PacksPerBox'] ?? 1)),
       currentStock: Number(raw['currentStock'] ?? raw['CurrentStock'] ?? 0),
       shortKey: (raw['shortKey'] ?? raw['ShortKey'] ?? null) as string | null,
       serialNo: (raw['serialNo'] ?? raw['SerialNo'] ?? null) as string | null
@@ -1589,7 +2154,11 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   onBrowseProductSelected(row: TxnBrowseProduct): void {
-    const product = this.products.find(p => p.productId === row.productId);
+    const layerId = Number(row.inventoryLayerId || 0);
+    const groupKey = String(row.batchGroupKey || '').trim();
+    const product = groupKey
+      ? this.findPickerProduct(row.productId, 0, groupKey)
+      : this.findPickerProduct(row.productId, layerId);
     if (product) this.addProductFromPicker(product);
     this.productBrowseOpen = false;
   }
@@ -1629,10 +2198,22 @@ export class SalesComponent implements OnInit, OnDestroy {
     );
   }
 
-  productLabel(productId: number | null): string {
+  productLabel(productId: number | null, lineIndex?: number): string {
     if (!productId) return '—';
-    const p = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
-    return p?.productName ?? '—';
+    const line = lineIndex != null ? this.lines.at(lineIndex) : null;
+    const selectedName = String(line?.get('selectedName')?.value || '').trim();
+    const opt = lineIndex != null ? this.getLinePickerOption(lineIndex) : undefined;
+    const sameProduct = !!opt && Number(opt.productId) === Number(productId);
+    const name =
+      selectedName ||
+      (sameProduct ? opt?.productName : '') ||
+      this.productCache.get(productId)?.productName ||
+      this.products.find(x => x.productId === productId)?.productName ||
+      '—';
+    if (sameProduct && (opt?.inventoryLayerId || opt?.batchGroupKey)) {
+      return `${name} (${this.productPickerMeta(opt)})`;
+    }
+    return name;
   }
 
   productSku(productId: number | null): string {
@@ -1642,8 +2223,12 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   private ensureTrailingEmptyLine(): void {
+    if (this.lines.length === 0) {
+      this.lines.push(this.createLine());
+      return;
+    }
     const last = this.lines.at(this.lines.length - 1);
-    if (this.isLineFilled(last.value)) {
+    if (!last || this.isLineFilled(last.value)) {
       this.lines.push(this.createLine());
     }
   }
@@ -1656,7 +2241,9 @@ export class SalesComponent implements OnInit, OnDestroy {
     }
     this.ensureTrailingEmptyLine();
     this.refreshStockWarning();
+    this.resetSummaryIfBillEmpty();
     this.syncPaymentsFromMode();
+    this.cdr.detectChanges();
   }
 
   private removeLineViaKeyboard(index: number, field: string): void {
@@ -1676,57 +2263,106 @@ export class SalesComponent implements OnInit, OnDestroy {
     const nextPos = Math.min(pos >= 0 ? pos : 0, remaining.length - 1);
     const targetIndex = remaining[nextPos];
     this.activeLineIndex = targetIndex;
-    const focusField = field === 'unitPrice' ? 'unitPrice' : 'quantity';
+    const focusField =
+      field === 'discountAmount' || field === 'unitPrice' ? field : 'quantity';
     focusLineField(targetIndex, focusField);
   }
 
   setPaymentMode(mode: PaymentMode): void {
     this.paymentMode = mode;
+    if (mode === 'credit') {
+      this.partialPayAmount = 0;
+      this.lastSyncedGrandTotal = -1;
+    } else if (!this.showBottomButtons) {
+      if (mode === 'cash' && this.grandTotal > 0) {
+        this.partialPayAmount = this.grandTotal;
+        this.lastSyncedGrandTotal = this.grandTotal;
+      } else if (mode === 'partial' && this.grandTotal > 0 && (this.partialPayAmount <= 0 || this.receivedMatchesLastSynced())) {
+        this.partialPayAmount = Math.round(this.grandTotal * 0.5 * 100) / 100;
+        this.lastSyncedGrandTotal = -1;
+      }
+    }
     if (this.showBottomButtons) return;
-    if (mode === 'partial' && this.partialPayAmount <= 0 && this.grandTotal > 0) {
-      this.partialPayAmount = Math.round(this.grandTotal * 0.5 * 100) / 100;
-    }
-    if (mode === 'cash' && this.grandTotal > 0 && this.partialPayAmount <= 0) {
-      this.partialPayAmount = this.grandTotal;
-      this.lastSyncedGrandTotal = this.grandTotal;
-    }
     this.syncPaymentsFromMode();
   }
 
   onReceivedChanged(): void {
+    this.receivedAmountTouched = true;
     this.syncPaymentModeFromReceived();
   }
 
   private syncPaymentModeFromReceived(): void {
     const received = this.amountReceived;
+    if (
+      this.showBottomButtons
+      && this.grandTotal <= 0.009
+      && this.previousBalanceAmount <= 0.009
+    ) {
+      this.paymentMode = 'cash';
+      return;
+    }
     if (received <= 0.009) this.paymentMode = 'credit';
     else if (received + 0.009 < this.grandTotal) this.paymentMode = 'partial';
     else this.paymentMode = 'cash';
   }
 
+  private isBillEmptyForSummary(): boolean {
+    return this.filledLineIndices.length === 0 || this.grandTotal <= 0.009;
+  }
+
+  /** Clear discount/tax and payment snapshot when the last sale line is removed. */
+  private resetSummaryIfBillEmpty(): void {
+    if (!this.isBillEmptyForSummary()) return;
+    if (!this.editingSaleId) {
+      const disc = Number(this.form.get('discountAmount')?.value || 0);
+      const tax = Number(this.form.get('taxAmount')?.value || 0);
+      if (disc > 0 || tax > 0) {
+        this.form.patchValue({ discountAmount: 0, taxAmount: 0 }, { emitEvent: false });
+        this.taxManuallyEdited = false;
+      }
+    }
+    this.receivedAmountTouched = false;
+    this.paymentMode = 'cash';
+    this.lastSyncedGrandTotal = -1;
+  }
+
   private syncPaymentsFromMode(preserveReceived = false): void {
     if (this.suppressReceivedSync) {
-      if (this.showBottomButtons) this.syncPaymentModeFromReceived();
+      if (this.showBottomButtons && this.paymentMode !== 'credit') this.syncPaymentModeFromReceived();
       return;
     }
 
     const target = this.showBottomButtons ? this.amountDue : this.grandTotal;
+    const billEmpty = this.isBillEmptyForSummary();
+
+    // Book layout first — empty bill sets paymentMode=credit; that must not block filling Received later.
     if (this.showBottomButtons) {
-      if (!preserveReceived && (this.receivedMatchesLastSynced() || this.filledLineIndices.length === 0)) {
-        this.partialPayAmount = target;
+      if (!preserveReceived) {
+        if (billEmpty || !this.receivedAmountTouched || this.receivedMatchesLastSynced()) {
+          this.partialPayAmount = target;
+        }
       }
       this.lastSyncedGrandTotal = target;
       this.syncPaymentModeFromReceived();
       return;
     }
 
-    if (this.grandTotal <= 0) {
+    if (this.paymentMode === 'credit') {
       if (!preserveReceived) this.partialPayAmount = 0;
-      this.lastSyncedGrandTotal = 0;
+      this.lastSyncedGrandTotal = target;
       return;
     }
 
-    if (this.paymentMode !== 'cash') {
+    if (billEmpty || this.grandTotal <= 0) {
+      if (!preserveReceived) {
+        this.partialPayAmount = billEmpty ? target : 0;
+        if (billEmpty) this.receivedAmountTouched = false;
+      }
+      this.lastSyncedGrandTotal = target;
+      return;
+    }
+
+    if (this.paymentMode === 'partial') {
       this.lastSyncedGrandTotal = this.grandTotal;
       return;
     }
@@ -1751,12 +2387,98 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   private hasSellableStock(product: ProductOption): boolean {
-    this.rememberProduct(product);
+    this.rememberPickerOption(product);
+    if (this.allowNegativeStock) return true;
+    if (product.inventoryLayerId || product.batchGroupKey) {
+      return Number(product.currentStock || 0) > 0;
+    }
     return this.productStock(product.productId) > 0;
   }
 
-  private rememberProduct(product: ProductOption): void {
+  private buildBatchGroupKey(
+    boxCost: number,
+    tpPercent: number,
+    extraPerBox: number,
+    retailPerPiece: number
+  ): string {
+    const r = (n: number) => Math.round(n * 10000) / 10000;
+    return `${r(boxCost)}|${r(tpPercent)}|${r(extraPerBox)}|${r(retailPerPiece)}`;
+  }
+
+  private batchGroupKeyFromProduct(product: ProductOption): string {
+    if (product.batchGroupKey) return product.batchGroupKey;
+    const retail = this.asPerPiece(Number(product.lastRetailPrice || 0), product.productId);
+    if (!(Number(product.layerBoxCost || 0) > 0) && !(retail > 0)) return '';
+    return this.buildBatchGroupKey(
+      Number(product.layerBoxCost || 0),
+      Number(product.layerTpPercent || 0),
+      Number(product.layerExtraPerBox || 0),
+      retail
+    );
+  }
+
+  private lineBatchGroupKey(index: number): string {
+    return String(this.lines.at(index)?.get('batchGroupKey')?.value || '').trim();
+  }
+
+  private batchRetailKey(retailPerPiece: number): number {
+    return Math.round(retailPerPiece * 10000) / 10000;
+  }
+
+  private pickerKey(
+    productId: number,
+    inventoryLayerId?: number | null,
+    batchGroupKey?: string | null
+  ): string {
+    const layer = Number(inventoryLayerId || 0);
+    if (layer > 0) return `L${layer}`;
+    const gk = String(batchGroupKey || '').trim();
+    if (gk) return `G${productId}|${gk}`;
+    return `P${productId}`;
+  }
+
+  private rememberPickerOption(product: ProductOption): void {
+    const gk = this.batchGroupKeyFromProduct(product);
+    const withKey = gk && !product.batchGroupKey ? { ...product, batchGroupKey: gk } : product;
+    this.pickerOptionCache.set(
+      this.pickerKey(withKey.productId, withKey.inventoryLayerId, withKey.batchGroupKey),
+      withKey
+    );
     this.productCache.set(product.productId, product);
+  }
+
+  private findPickerProduct(
+    productId: number,
+    inventoryLayerId = 0,
+    batchGroupKey = ''
+  ): ProductOption | undefined {
+    const layer = Number(inventoryLayerId || 0);
+    const gk = String(batchGroupKey || '').trim();
+    if (gk) {
+      return this.pickerOptionCache.get(`G${productId}|${gk}`)
+        ?? this.products.find(p => p.productId === productId && p.batchGroupKey === gk);
+    }
+    if (layer > 0) {
+      return this.pickerOptionCache.get(`L${layer}`)
+        ?? this.products.find(p => p.productId === productId && p.inventoryLayerId === layer);
+    }
+    return this.pickerOptionCache.get(`P${productId}`)
+      ?? this.products.find(p => p.productId === productId && !p.inventoryLayerId && !p.batchGroupKey);
+  }
+
+  private getLinePickerOption(index: number): ProductOption | undefined {
+    const line = this.lines.at(index);
+    if (!line) return undefined;
+    const productId = Number(line.get('productId')?.value || 0);
+    const layerId = Number(line.get('inventoryLayerId')?.value || 0);
+    const gk = String(line.get('batchGroupKey')?.value || '').trim();
+    if (!productId) return undefined;
+    if (gk) return this.findPickerProduct(productId, 0, gk);
+    return this.findPickerProduct(productId, layerId);
+  }
+
+  private rememberProduct(product: ProductOption): void {
+    this.rememberPickerOption(product);
   }
 
   private rememberProducts(items: ProductOption[]): void {
@@ -1769,10 +2491,344 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  lineTotal(line: { quantity?: number; unitPrice?: number }): number {
-    const qty = Number(line.quantity || 0);
-    const price = Number(line.unitPrice || 0);
-    return Math.round(qty * price * 100) / 100;
+  lineGross(line: { quantity?: number; unitPrice?: number }): number {
+    return Math.round(Number(line.quantity || 0) * Number(line.unitPrice || 0) * 100) / 100;
+  }
+
+  /** Always Rs — converts % when shop mode is percent. */
+  lineDiscountRs(line: {
+    quantity?: number;
+    unitPrice?: number;
+    discountAmount?: number;
+    discountPercent?: number;
+  }): number {
+    const gross = this.lineGross(line);
+    if (this.isPercentLineDiscount) {
+      const pct = Math.max(0, Number(line.discountPercent || 0));
+      const net = Math.round(Math.max(0, gross * (1 - pct / 100)) * 100) / 100;
+      return Math.round(Math.max(0, gross - net) * 100) / 100;
+    }
+    return Math.min(gross, Math.max(0, Number(line.discountAmount || 0)));
+  }
+
+  lineTotal(line: {
+    quantity?: number;
+    unitPrice?: number;
+    discountAmount?: number;
+    discountPercent?: number;
+  }): number {
+    if (this.isPercentLineDiscount) {
+      const pct = Math.max(0, Number(line.discountPercent || 0));
+      return Math.round(Math.max(0, this.lineGross(line) * (1 - pct / 100)) * 100) / 100;
+    }
+    return Math.round(Math.max(0, this.lineGross(line) - this.lineDiscountRs(line)) * 100) / 100;
+  }
+
+  onLineDiscountInput(index: number): void {
+    if (this.isPercentLineDiscount) {
+      this.syncLineDiscountFromPercent(index);
+      return;
+    }
+    const line = this.lines.at(index);
+    const gross = this.lineGross(line.value);
+    const amt = Math.max(0, Number(line.get('discountAmount')?.value || 0));
+    if (amt > gross) {
+      line.get('discountAmount')?.setValue(gross, { emitEvent: false });
+    }
+  }
+
+  private syncLineDiscountFromPercent(index: number): void {
+    if (!this.isPercentLineDiscount) return;
+    const line = this.lines.at(index);
+    if (!line) return;
+    const rs = this.lineDiscountRs(line.value);
+    line.get('discountAmount')?.setValue(rs, { emitEvent: false });
+  }
+
+  /** Last purchase retail (per piece). Sale Price = this × Piece/Packet/Box. */
+  productRetailPerPiece(productId: number | null | undefined): number {
+    if (!productId) return 0;
+    const p = this.productCache.get(Number(productId)) ?? this.products.find(x => x.productId === productId);
+    const lastRetail = Number(p?.lastRetailPrice || 0);
+    const selling = Number(p?.sellingPrice || 0);
+    const raw = lastRetail > 0 ? lastRetail : selling;
+    return this.asPerPiece(raw, productId);
+  }
+
+  private lineRetailPerPiece(index: number): number {
+    const productId = Number(this.lines.at(index)?.get('productId')?.value || 0);
+    if (!productId) return 0;
+    const gk = this.lineBatchGroupKey(index);
+    if (gk) {
+      const opt = this.getLinePickerOption(index);
+      const retail = Number(opt?.lastRetailPrice || opt?.sellingPrice || 0);
+      if (retail > 0) return this.asPerPiece(retail, productId);
+    }
+    const lot = this.lineOpenBatch(index);
+    if (lot && Number(lot.retailPrice) > 0) {
+      return this.asPerPiece(Number(lot.retailPrice), productId);
+    }
+    return this.productRetailPerPiece(productId);
+  }
+
+  private lineOpenBatch(index: number): ProductSaleBatch | null {
+    if (!this.useBatchRetail) return null;
+    const line = this.lines.at(index);
+    const productId = Number(line?.get('productId')?.value || 0);
+    if (!productId) return null;
+    const layerId = Number(line?.get('inventoryLayerId')?.value || 0);
+    if (layerId > 0) {
+      const opt = this.getLinePickerOption(index);
+      if (opt) {
+        return {
+          inventoryLayerId: layerId,
+          receivedDate: '',
+          remainingQuantity: Number(opt.currentStock || 0),
+          retailPrice: Number(opt.lastRetailPrice || opt.sellingPrice || 0),
+          unitCost: Number(opt.purchaseCost || 0)
+        };
+      }
+    }
+    const gk = this.lineBatchGroupKey(index);
+    if (gk) {
+      const opt = this.getLinePickerOption(index);
+      const matching = this.batchesAfterPriorLines(productId, index).filter(b =>
+        this.batchRetailKey(Number(b.retailPrice)) ===
+        this.batchRetailKey(Number(opt?.lastRetailPrice || 0))
+      );
+      const totalLeft = matching.reduce((s, b) => s + Number(b.leftover || 0), 0);
+      if (matching.length > 0) {
+        return {
+          inventoryLayerId: 0,
+          receivedDate: matching[0].receivedDate,
+          remainingQuantity: totalLeft,
+          retailPrice: Number(opt?.lastRetailPrice || matching[0].retailPrice || 0),
+          unitCost: Number(opt?.purchaseCost || matching[0].unitCost || 0)
+        };
+      }
+      if (opt) {
+        return {
+          inventoryLayerId: 0,
+          receivedDate: '',
+          remainingQuantity: Number(opt.currentStock || 0),
+          retailPrice: Number(opt.lastRetailPrice || opt.sellingPrice || 0),
+          unitCost: Number(opt.purchaseCost || 0)
+        };
+      }
+    }
+    return this.batchesAfterPriorLines(productId, index)[0] ?? null;
+  }
+
+  private batchesAfterPriorLines(productId: number, lineIndex: number): ProductSaleBatch[] {
+    const layers = this.batchCache.get(productId) ?? [];
+    const open = layers.map(l => ({ ...l, leftover: Number(l.remainingQuantity || 0) }));
+    for (let i = 0; i < this.lines.length; i++) {
+      if (i === lineIndex) break;
+      if (this.isTrailingEmptyRow(i)) continue;
+      const line = this.lines.at(i).value;
+      if (Number(line.productId) !== productId) continue;
+      let need = this.linePieceQty(line);
+      const gk = String(line.batchGroupKey || '').trim();
+      let targetRetail: number | null = null;
+      if (gk) {
+        const opt = this.findPickerProduct(productId, 0, gk);
+        if (opt) {
+          targetRetail = this.batchRetailKey(Number(opt.lastRetailPrice || 0));
+        }
+      }
+      for (const b of open) {
+        if (need <= 1e-9) break;
+        if (targetRetail != null && this.batchRetailKey(Number(b.retailPrice)) !== targetRetail) {
+          continue;
+        }
+        const take = Math.min(need, Number(b.leftover || 0));
+        b.leftover = Number(b.leftover || 0) - take;
+        need -= take;
+      }
+    }
+    return open.filter(b => Number(b.leftover || 0) > 1e-9);
+  }
+
+  private findLineToIncrementByGroup(productId: number, batchGroupKey: string): number {
+    const gk = batchGroupKey.trim();
+    if (!gk) return -1;
+    for (let i = this.lines.length - 1; i >= 0; i--) {
+      if (this.isTrailingEmptyRow(i)) continue;
+      const line = this.lines.at(i);
+      if (Number(line.get('productId')?.value) !== productId) continue;
+      if (String(line.get('batchGroupKey')?.value || '').trim() !== gk) continue;
+      const factor = this.saleUnitFactor(productId, this.lineSaleUnit(i));
+      const available = this.batchGroupStockAvailable(productId, gk);
+      const needed = this.totalQtyForBatchGroup(productId, gk);
+      if (available - needed >= factor - 1e-9) return i;
+    }
+    return -1;
+  }
+
+  private findLineToIncrement(productId: number, inventoryLayerId = 0): number {
+    const layerId = Number(inventoryLayerId || 0);
+    for (let i = this.lines.length - 1; i >= 0; i--) {
+      if (this.isTrailingEmptyRow(i)) continue;
+      const line = this.lines.at(i);
+      if (Number(line.get('productId')?.value) !== productId) continue;
+      if (layerId > 0 && Number(line.get('inventoryLayerId')?.value) !== layerId) continue;
+      const factor = this.saleUnitFactor(productId, this.lineSaleUnit(i));
+      if (layerId > 0) {
+        const available = this.layerStockAvailable(layerId);
+        const needed = this.totalQtyForLayer(layerId);
+        if (available - needed >= factor - 1e-9) return i;
+        continue;
+      }
+      const leftover = Number(this.batchesAfterPriorLines(productId, i)[0]?.leftover || 0);
+      const used = this.linePieceQty(line.value);
+      if (leftover - used >= factor - 1e-9) return i;
+    }
+    return -1;
+  }
+
+  private async ensureBatches(productId: number): Promise<void> {
+    if (!this.useBatchRetail || !productId || this.batchCache.has(productId)) return;
+    const locationId = Number(this.form.get('locationId')?.value || this.defaultLocationId || 0);
+    if (!locationId) {
+      this.batchCache.set(productId, []);
+      return;
+    }
+    try {
+      const res = await firstValueFrom(
+        this.api.get<ProductSaleBatch[] | Record<string, unknown>[]>(
+          `/products/${productId}/sale-batches`,
+          {
+            locationId,
+            excludeSaleId: this.editingSaleId || undefined
+          },
+          { skipGlobalLoading: true }
+        )
+      );
+      const raw = Array.isArray(res.data) ? res.data : [];
+      this.batchCache.set(productId, raw.map(row => this.mapSaleBatch(row)));
+    } catch {
+      this.batchCache.set(productId, []);
+    }
+  }
+
+  private mapSaleBatch(raw: ProductSaleBatch | Record<string, unknown>): ProductSaleBatch {
+    const r = raw as Record<string, unknown>;
+    return {
+      inventoryLayerId: Number(r['inventoryLayerId'] ?? r['InventoryLayerId'] ?? 0),
+      receivedDate: String(r['receivedDate'] ?? r['ReceivedDate'] ?? ''),
+      remainingQuantity: Number(r['remainingQuantity'] ?? r['RemainingQuantity'] ?? 0),
+      retailPrice: Number(r['retailPrice'] ?? r['RetailPrice'] ?? 0),
+      unitCost: Number(r['unitCost'] ?? r['UnitCost'] ?? 0)
+    };
+  }
+
+  private async syncBatchPricing(index: number): Promise<void> {
+    if (!this.useBatchRetail) return;
+    const line = this.lines.at(index);
+    const productId = Number(line?.get('productId')?.value || 0);
+    if (!productId) return;
+    const layerId = Number(line?.get('inventoryLayerId')?.value || 0);
+    if (layerId > 0) {
+      this.applyRetailPriceForUnit(index);
+      this.cdr.detectChanges();
+      return;
+    }
+    await this.ensureBatches(productId);
+    this.applyBatchQty(index);
+    this.cdr.detectChanges();
+  }
+
+  /** Cap this line to the current lot's remaining; extra qty becomes the next lot at its own retail. */
+  private applyBatchQty(index: number): void {
+    if (!this.useBatchRetail || this.applyingBatchQty) return;
+    const line = this.lines.at(index);
+    if (!line || this.isTrailingEmptyRow(index)) return;
+    const productId = Number(line.get('productId')?.value || 0);
+    if (!productId) return;
+    const unit = this.lineSaleUnit(index);
+    const factor = this.saleUnitFactor(productId, unit);
+    const wantQty = Number(line.get('quantity')?.value || 0);
+    this.applyRetailPriceForUnit(index);
+    if (!(wantQty > 0) || factor <= 0) return;
+
+    const gk = this.lineBatchGroupKey(index);
+    const open = this.batchesAfterPriorLines(productId, index);
+    const batches = gk
+      ? open.filter(b => {
+          const opt = this.getLinePickerOption(index);
+          return (
+            this.batchRetailKey(Number(b.retailPrice)) ===
+            this.batchRetailKey(Number(opt?.lastRetailPrice || 0))
+          );
+        })
+      : open;
+    const first = batches[0];
+    if (!first && !gk) return;
+    const wantPieces = wantQty * factor;
+    const maxPieces = gk
+      ? batches.reduce((s, b) => s + Number(b.leftover || 0), 0)
+      : Number(first?.leftover || 0);
+    if (wantPieces <= maxPieces + 1e-9) return;
+
+    const capQty = Math.round((maxPieces / factor) * 10000) / 10000;
+    if (capQty <= 0) return;
+    const overflowQty = Math.round((wantQty - capQty) * 10000) / 10000;
+
+    this.applyingBatchQty = true;
+    try {
+      line.patchValue({ quantity: capQty }, { emitEvent: false });
+      this.writeLineFieldInput(index, 'quantity', capQty);
+      this.applyRetailPriceForUnit(index);
+      if (overflowQty > 1e-9) {
+        const next = this.lines.at(index + 1);
+        const nextSame =
+          next
+          && !this.isTrailingEmptyRow(index + 1)
+          && Number(next.get('productId')?.value) === productId
+          && this.lineSaleUnit(index + 1) === unit;
+        this.applyingBatchQty = false;
+        if (nextSame) {
+          const merged = Math.round((Number(next.get('quantity')?.value || 0) + overflowQty) * 10000) / 10000;
+          next.patchValue({ quantity: merged }, { emitEvent: false });
+          this.writeLineFieldInput(index + 1, 'quantity', merged);
+        } else {
+          const extra = this.createLine();
+          extra.patchValue({
+            productId,
+            quantity: overflowQty,
+            unitPrice: 0,
+            discountAmount: 0,
+            discountPercent: 0,
+            saleUnit: unit
+          });
+          this.lines.insert(index + 1, extra);
+        }
+        this.applyRetailPriceForUnit(index + 1);
+        this.applyBatchQty(index + 1);
+        this.ensureTrailingEmptyLine();
+        this.refreshStockWarning();
+        return;
+      }
+    } finally {
+      this.applyingBatchQty = false;
+    }
+  }
+
+  productCost(productId: number | null): number {
+    if (!productId) return 0;
+    return this.productCache.get(productId)?.purchaseCost
+      ?? this.products.find(p => p.productId === productId)?.purchaseCost
+      ?? 0;
+  }
+
+  private percentFromAmount(qty: number, price: number, amount: number): number {
+    const gross = Number(qty || 0) * Number(price || 0);
+    if (gross <= 0) return 0;
+    return Math.round((Math.max(0, Number(amount || 0)) / gross) * 10000) / 100;
+  }
+
+  onLinePriceChanged(index: number): void {
+    this.syncLineDiscountFromPercent(index);
   }
 
   loadAppSettings(): void {
@@ -1797,6 +2853,8 @@ export class SalesComponent implements OnInit, OnDestroy {
         this.autoPrintSaleReceipt = autoPrint?.settingValue !== 'false';
         const neg = settings.find(s => s.settingKey === 'AllowNegativeStock');
         this.allowNegativeStock = neg?.settingValue?.toLowerCase() === 'true';
+        this.bindDefaultLocation();
+        if (this.showForm) this.ensureProductsLoaded(true);
       }
     });
     this.saleReceipt.loadSettings().subscribe();
@@ -1814,7 +2872,7 @@ export class SalesComponent implements OnInit, OnDestroy {
         pageSize: ListPagination.masterLookupPageSize,
         pageNumber: 1,
         hasShortKey: true
-      })
+      }, { skipGlobalLoading: true })
       .subscribe({
         next: res => {
           const items = (res.data?.items ?? [])
@@ -1841,46 +2899,55 @@ export class SalesComponent implements OnInit, OnDestroy {
   onBarcodeEnter(): void {
     const code = this.barcodeInput.trim();
     if (!code) return;
-    this.api.get<{ productId: number; productName: string; sku: string; sellingPrice: number; currentStock: number }>(`/products/barcode/${encodeURIComponent(code)}`).subscribe({
+    this.api.get<Record<string, unknown>>(`/products/barcode/${encodeURIComponent(code)}`).subscribe({
       next: res => {
-        const p = res.data;
-        if (!p) return;
-        if (!this.products.find(x => x.productId === p.productId)) {
-          this.products.push({
-            productId: p.productId,
-            productName: p.productName,
-            sku: p.sku,
-            sellingPrice: p.sellingPrice,
-            currentStock: p.currentStock
-          });
-        }
-        this.addProductFromPicker({
-          productId: p.productId,
-          productName: p.productName,
-          sku: p.sku,
-          sellingPrice: p.sellingPrice,
-          currentStock: p.currentStock
-        });
+        const mapped = res.data ? this.mapProduct(res.data as Record<string, unknown>) : null;
+        if (!mapped) return;
+        this.addProductFromPicker(mapped);
         this.barcodeInput = '';
       },
       error: () => (this.errorMessage = `No product found for barcode: ${code}`)
     });
   }
 
-  exportList(): void {
-    this.exportPrint.exportCsv(
-      'sales.csv',
-      [this.documentLabel, 'Date', 'Customer', 'Total', 'Paid', 'Due', ...(this.showProfit ? ['Profit'] : [])],
-      this.sales.map(s => [
-        s.saleNumber,
-        formatAppDate(s.saleDate),
-        this.customerDisplay(s.customerName),
-        s.grandTotal,
-        s.paidAmount,
-        s.balanceAmount,
-        ...(this.showProfit ? [s.totalProfitAmount] : [])
-      ])
-    );
+  async exportList(): Promise<void> {
+    if (this.exporting || !this.sales.length) return;
+    this.exporting = true;
+    this.errorMessage = '';
+    try {
+      const rows = await this.allSalesForExport();
+      this.exportPrint.exportCsv(
+        'sales.csv',
+        [this.documentLabel, 'Date', 'Customer', 'Total', 'Paid', 'Due', ...(this.showProfit ? ['Profit'] : [])],
+        rows.map(s => [
+          s.saleNumber,
+          formatAppDate(s.saleDate),
+          this.customerDisplay(s.customerName),
+          s.grandTotal,
+          s.paidAmount,
+          s.balanceAmount,
+          ...(this.showProfit ? [s.totalProfitAmount] : [])
+        ])
+      );
+    } catch {
+      this.errorMessage = 'Could not export sales.';
+    } finally {
+      this.exporting = false;
+    }
+  }
+
+  /** Every sale matching the list search, without changing the page on screen. */
+  private async allSalesForExport(): Promise<SaleListItem[]> {
+    const total = this.pagination.totalCount;
+    if (total > 0 && this.sales.length >= total) return this.sales;
+    if (total <= 0) return this.sales;
+
+    const params: Record<string, string | number> = { pageNumber: 1, pageSize: total };
+    const q = this.search.trim();
+    if (q) params['search'] = q;
+
+    const res = await firstValueFrom(this.api.get<PaginatedList<SaleListItem>>('/sales', params));
+    return res.data?.items ?? [];
   }
 
   printView(): void {
@@ -1910,7 +2977,7 @@ export class SalesComponent implements OnInit, OnDestroy {
   toolbarSearch(): void {
     this.showBillSearch = true;
     this.billSearch = '';
-    this.billSearchResults = [];
+    this.billSearchLoading = true;
     this.billSearch$.next('');
     setTimeout(() => {
       const el = document.getElementById('sale-bill-search-input') as HTMLInputElement | null;
@@ -1935,8 +3002,7 @@ export class SalesComponent implements OnInit, OnDestroy {
   private bindBillSearch(): void {
     this.billSearch$
       .pipe(
-        debounceTime(250),
-        distinctUntilChanged(),
+        debounceTime(200),
         switchMap(q => {
           this.billSearchLoading = true;
           return this.api
@@ -1944,9 +3010,12 @@ export class SalesComponent implements OnInit, OnDestroy {
               search: q?.trim() || undefined,
               pageNumber: 1,
               pageSize: 25
-            })
+            }, { skipGlobalLoading: true })
             .pipe(
-              catchError(() => of({ data: { items: [] as SaleListItem[] } })),
+              catchError(() => {
+                this.errorMessage = 'Cannot load bills. Is the API running?';
+                return of({ data: { items: [] as SaleListItem[] } });
+              }),
               finalize(() => (this.billSearchLoading = false))
             );
         }),
@@ -2047,7 +3116,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     if (!force && this.sales.length > 0) return Promise.resolve();
     return new Promise(resolve => {
       this.api
-        .get<PaginatedList<SaleListItem>>('/sales', { pageNumber: 1, pageSize: 50 })
+        .get<PaginatedList<SaleListItem>>('/sales', { pageNumber: 1, pageSize: 50 }, { skipGlobalLoading: true })
         .subscribe({
           next: res => {
             this.sales = res.data?.items ?? [];
@@ -2193,11 +3262,21 @@ export class SalesComponent implements OnInit, OnDestroy {
   }
 
   load(): void {
-    this.loading = true;
-    this.errorMessage = '';
-    this.api
-      .get<PaginatedList<SaleListItem>>('/sales', this.pagination.queryParams({ search: this.search }))
-      .pipe(finalize(() => (this.loading = false)))
+    this.listReload$.next();
+  }
+
+  private bindListReload(): void {
+    this.listReload$
+      .pipe(
+        switchMap(() => {
+          this.loading = true;
+          this.errorMessage = '';
+          return this.api
+            .get<PaginatedList<SaleListItem>>('/sales', this.pagination.queryParams({ search: this.search }))
+            .pipe(finalize(() => (this.loading = false)));
+        }),
+        takeUntil(this.destroy$)
+      )
       .subscribe({
         next: res => {
           this.sales = res.data?.items ?? [];
@@ -2220,24 +3299,103 @@ export class SalesComponent implements OnInit, OnDestroy {
   /** Force-load first browse page (ignores prior search result list). */
   private reloadProductBrowse(): void {
     this.productsLoading = true;
-    this.api
-      .get<PaginatedList<Record<string, unknown>>>('/products', {
-        pageSize: ListPagination.pickerBrowsePageSize
-      })
+    this.productSearchApplied = '';
+    this.fetchPickerProducts('')
       .pipe(finalize(() => (this.productsLoading = false)))
       .subscribe({
         next: res => {
-          this.setProducts(
-            (res.data?.items ?? [])
-              .map(item => this.mapProduct(item))
-              .filter((p): p is ProductOption => p !== null)
-          );
+          this.setProducts(res);
           if (this.productPickerOpen) {
             this.highlightedProductIndex = this.products.length > 0 ? 0 : -1;
             this.scheduleLineProductPickerPosition();
           }
+        },
+        error: () => {
+          this.errorMessage = 'Cannot load products. Check that the API site is running in IIS.';
         }
       });
+  }
+
+  private productPickerParams(search = ''): Record<string, string | number | boolean | undefined> {
+    const q = search.trim();
+    return {
+      ...(q ? { search: q, searchMode: this.productSearchMode } : {}),
+      pageSize: q ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize,
+      picker: true,
+      ...(this.allowNegativeStock || q ? {} : { inStockOnly: true })
+    };
+  }
+
+  private fetchPickerProducts(search: string) {
+    if (!this.useBatchRetail) {
+      return this.api
+        .get<PaginatedList<Record<string, unknown>>>('/products', this.productPickerParams(search), {
+          skipGlobalLoading: true
+        })
+        .pipe(
+          map(res =>
+            (res.data?.items ?? [])
+              .map(item => this.mapProduct(item))
+              .filter((p): p is ProductOption => p !== null)
+          )
+        );
+    }
+
+    const locationId = this.resolveLocationId(this.form.get('locationId')?.value);
+    if (!locationId) {
+      return of([] as ProductOption[]);
+    }
+
+    const q = search.trim();
+    const params: Record<string, string | number | boolean | undefined> = {
+      locationId,
+      pageSize: q ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize,
+      pageNumber: 1,
+      inStockOnly: !(this.allowNegativeStock || q),
+      ...(this.editingSaleId ? { excludeSaleId: this.editingSaleId } : {}),
+      ...(q ? { search: q, searchMode: this.productSearchMode } : {})
+    };
+
+    return this.api
+      .get<PaginatedList<Record<string, unknown>>>('/products/sale-picker', params, {
+        skipGlobalLoading: true
+      })
+      .pipe(
+        map(res =>
+          (res.data?.items ?? [])
+            .map(item => this.mapSalePickerProduct(item))
+            .filter((p): p is ProductOption => p !== null)
+        )
+      );
+  }
+
+  private mapSalePickerProduct(raw: Record<string, unknown>): ProductOption | null {
+    const base = this.mapProduct(raw);
+    if (!base) return null;
+    const layerId = Number(raw['inventoryLayerId'] ?? raw['InventoryLayerId'] ?? 0);
+    const layerStock = Number(raw['layerStockPieces'] ?? raw['LayerStockPieces'] ?? 0);
+    const layerRetail = Number(raw['layerRetailPerPiece'] ?? raw['LayerRetailPerPiece'] ?? 0);
+    const layerCost = Number(raw['layerUnitCost'] ?? raw['LayerUnitCost'] ?? 0);
+    const layerBoxCost = Number(raw['layerBoxCost'] ?? raw['LayerBoxCost'] ?? 0);
+    const layerTp = Number(raw['layerTpPercent'] ?? raw['LayerTpPercent'] ?? 0);
+    const layerExtra = Number(raw['layerExtraPerBox'] ?? raw['LayerExtraPerBox'] ?? 0);
+    const retailPerPiece = layerRetail > 0 ? layerRetail : base.lastRetailPrice;
+    const batchGroupKey =
+      layerId > 0
+        ? undefined
+        : this.buildBatchGroupKey(layerBoxCost, layerTp, layerExtra, Number(retailPerPiece || 0));
+    if (!(layerId > 0) && !(layerStock > 0) && !batchGroupKey) return null;
+    return {
+      ...base,
+      inventoryLayerId: layerId > 0 ? layerId : undefined,
+      batchGroupKey: layerId > 0 ? undefined : batchGroupKey,
+      currentStock: layerStock > 0 ? layerStock : base.currentStock,
+      lastRetailPrice: layerRetail > 0 ? layerRetail : base.lastRetailPrice,
+      purchaseCost: layerCost > 0 ? layerCost : base.purchaseCost,
+      layerBoxCost: layerBoxCost > 0 ? layerBoxCost : undefined,
+      layerTpPercent: layerTp,
+      layerExtraPerBox: layerExtra
+    };
   }
 
   private bindProductTypeahead(): void {
@@ -2247,66 +3405,107 @@ export class SalesComponent implements OnInit, OnDestroy {
         distinctUntilChanged(),
         switchMap(q => {
           this.productsLoading = true;
-          return this.api
-            .get<PaginatedList<Record<string, unknown>>>('/products', {
-              ...(q ? { search: q, searchMode: this.productSearchMode } : {}),
-              pageSize: q ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize
-            })
-            .pipe(finalize(() => (this.productsLoading = false)));
+          return this.fetchPickerProducts(q).pipe(
+            map(res => ({ q, res })),
+            finalize(() => (this.productsLoading = false))
+          );
         }),
         takeUntil(this.destroy$)
       )
       .subscribe({
-        next: res => {
-          this.setProducts(
-            (res.data?.items ?? [])
-              .map(item => this.mapProduct(item))
-              .filter((p): p is ProductOption => p !== null)
-          );
-          this.highlightedProductIndex = this.pickerProducts.length > 0 ? 0 : -1;
+        next: ({ q, res }) => {
+          this.productSearchApplied = (q ?? '').trim();
+          this.setProducts(res);
+          this.productPickerUsedKeyboard = false;
+          this.highlightedProductIndex = this.pickerProducts.length === 1 ? 0 : -1;
           this.scheduleLineProductPickerPosition();
           this.refreshStockWarning();
+        },
+        error: () => {
+          this.errorMessage = 'Cannot load products. Check that the API site is running in IIS.';
         }
+      });
+  }
+
+  private bindCustomerTypeahead(): void {
+    this.customerQuery$
+      .pipe(
+        debounceTime(200),
+        distinctUntilChanged(),
+        switchMap(q => this.lookupsService.searchCustomers(q)),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(items => {
+        this.customers = this.lookupsService.mergeNamedOptions(
+          this.customers,
+          items,
+          this.form.get('customerId')?.value
+        );
+        this.rebuildSelectOptions();
+        this.cdr.detectChanges();
       });
   }
 
   loadLookups(): void {
     this.loadingLookups = true;
-    this.lookupsService
-      .getLookups()
-      .pipe(finalize(() => (this.loadingLookups = false)))
-      .subscribe({
-        next: data => {
-          if (!data) return;
-          this.customers = this.normalize(data.customers);
-          this.locations = this.normalize(data.locations);
-          this.paymentMethods = (data.paymentMethods ?? [])
-            .filter(pm => !pm.isCredit)
-            .map(pm => ({ id: pm.id, name: pm.name, isCash: pm.isCash, isCredit: pm.isCredit }));
+    this.customerQuery$.next('');
+    this.lookupsService.getPosLookups().pipe(finalize(() => (this.loadingLookups = false))).subscribe({
+      next: data => {
+        this.applyPosLookups(data);
+        this.cdr.detectChanges();
+      },
+      error: () => undefined
+    });
+    this.lookupsService.getLookups().subscribe({
+      next: data => {
+        if (!data) return;
+        this.applyPosLookups(data);
+        this.rebuildSelectOptions();
+        this.cdr.detectChanges();
+      },
+      error: () => {
+        this.errorMessage = this.errorMessage || 'Cannot load sale data. Check that the API site is running in IIS.';
+        this.loadCustomersFallback();
+      }
+    });
+  }
 
-          const defaultLoc = this.defaultLocationId ?? (this.locations.length === 1 ? this.locations[0].id : null);
-          if (defaultLoc && !this.form.get('locationId')?.value) {
-            this.form.patchValue({ locationId: defaultLoc });
-          }
-          this.rebuildSelectOptions();
-          this.cdr.detectChanges();
-        },
-        error: () => this.loadCustomersFallback()
-      });
+  private applyPosLookups(data: {
+    locations?: Array<{ id?: number; name?: string; Id?: number; Name?: string }>;
+    paymentMethods?: Array<{ id: number; name: string; isCash: boolean; isCredit: boolean }>;
+  }): void {
+    if (data.locations) {
+      this.locations = this.normalize(data.locations);
+    }
+    if (data.paymentMethods) {
+      this.paymentMethods = data.paymentMethods
+        .filter(pm => !pm.isCredit)
+        .map(pm => ({ id: pm.id, name: pm.name, isCash: pm.isCash, isCredit: pm.isCredit }));
+    }
+    this.bindDefaultLocation();
+    this.rebuildSelectOptions();
+  }
+
+  private bindDefaultLocation(): void {
+    if (!this.showForm) return;
+    const current = Number(this.form.get('locationId')?.value || 0);
+    if (current > 0) return;
+    const defaultLoc = this.defaultLocationId ?? (this.locations.length > 0 ? this.locations[0].id : null);
+    if (defaultLoc) {
+      this.form.patchValue({ locationId: defaultLoc });
+    }
   }
 
   private loadCustomersFallback(): void {
-    this.api
-      .get<PaginatedList<{ customerId: number; customerName: string }>>('/customers', {
-        pageSize: ListPagination.masterLookupPageSize
-      })
-      .subscribe({
-        next: res => {
-          this.customers = (res.data?.items ?? []).map(c => ({ id: c.customerId, name: c.customerName }));
-          this.rebuildSelectOptions();
-          this.cdr.detectChanges();
-        }
-      });
+    this.lookupsService.searchCustomers().subscribe(items => {
+      this.customers = this.lookupsService.mergeNamedOptions(
+        this.customers,
+        items,
+        this.form.get('customerId')?.value
+      );
+      this.rebuildSelectOptions();
+      this.cdr.detectChanges();
+    });
   }
 
   private normalize(
@@ -2340,12 +3539,13 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   private openCreateForm(): void {
     const draft = this.txnHold.getActiveDraft<SaleHoldFormValue>('sale');
-    if (draft) {
+    const draftLines = draft ? this.normalizeHoldSaleLines(draft.formValue?.lines) : [];
+    if (draft && draftLines.length > 0) {
       this.applyDraft(draft);
     } else {
+      if (draft) this.txnHold.clearActiveDraft('sale');
       this.resetCreateForm();
     }
-    this.ensureSaleNavList();
     this.ensurePosFormReady();
   }
 
@@ -2367,6 +3567,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.paymentMethodId = 1;
     this.partialPayAmount = 0;
     this.lastSyncedGrandTotal = 0;
+    this.receivedAmountTouched = false;
     this.productSearch = '';
     this.productPickerOpen = false;
     this.highlightedProductIndex = -1;
@@ -2375,6 +3576,9 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.message = successMessage;
     this.errorMessage = '';
     this.pendingCustomerName = null;
+    this.batchCache.clear();
+    this.pickerOptionCache.clear();
+    this.txnHold.clearActiveDraft('sale');
     this.form.reset({
       customerId: null,
       saleDate: todayIsoDate(),
@@ -2387,7 +3591,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.lines.push(this.createLine());
     this.syncPaymentsFromMode();
     this.syncAutoTax();
-    setTimeout(() => this.focusCustomerField(), 0);
+    this.focusNewBillItemSearch();
   }
 
   startNew(): void {
@@ -2425,6 +3629,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.showAdvanced = draftCopy.showAdvanced;
     this.paymentMode = draftCopy.paymentMode;
     this.partialPayAmount = draftCopy.partialPayAmount;
+    this.receivedAmountTouched = Number(draftCopy.partialPayAmount) > 0.009;
     this.paymentMethodId = draftCopy.paymentMethodId || 1;
     this.taxManuallyEdited = draftCopy.taxManuallyEdited;
     this.productSearch = '';
@@ -2434,10 +3639,8 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.message = '';
     this.errorMessage = '';
 
-    const fv = draftCopy.formValue;
-    const restorableLines = (fv.lines ?? []).filter(
-      l => !!l.productId && Number(l.productId) > 0 && Number(l.quantity) > 0
-    );
+    const fv = draftCopy.formValue ?? ({} as SaleHoldFormValue);
+    const restorableLines = this.normalizeHoldSaleLines(fv?.lines);
     const hasCustomer = fv.customerId != null && Number(fv.customerId) > 0;
     this.pendingCustomerName = !hasCustomer && draftCopy.pendingPartyName?.trim()
       ? draftCopy.pendingPartyName.trim()
@@ -2457,29 +3660,51 @@ export class SalesComponent implements OnInit, OnDestroy {
       { emitEvent: false }
     );
 
-    for (const line of restorableLines) {
-      const productId = Number(line.productId);
-      const existing = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
-      this.productCache.set(productId, {
-        productId,
-        productName: line.productName || existing?.productName || '',
-        sku: line.sku || existing?.sku || '',
-        sellingPrice: Number(line.unitPrice ?? existing?.sellingPrice ?? 0),
-        currentStock: line.currentStock ?? existing?.currentStock ?? 0,
-        shortKey: line.shortKey ?? existing?.shortKey,
-        serialNo: line.serialNo ?? existing?.serialNo
-      });
-      this.lines.push(
-        this.fb.group({
-          productId: [productId],
-          quantity: [Number(line.quantity), [Validators.min(0.0001)]],
-          unitPrice: [Number(line.unitPrice ?? 0), [Validators.min(0)]]
-        })
-      );
+    try {
+      for (const line of restorableLines) {
+        const productId = Number(line.productId);
+        const existing = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
+        this.productCache.set(productId, {
+          productId,
+          productName: line.productName || existing?.productName || '',
+          sku: line.sku || existing?.sku || '',
+          sellingPrice: Number(line.unitPrice ?? existing?.sellingPrice ?? 0),
+          purchaseCost: existing?.purchaseCost ?? 0,
+          lastGrossCost: existing?.lastGrossCost ?? 0,
+          lastTpPercent: existing?.lastTpPercent ?? 0,
+          lastExtraPerUnit: existing?.lastExtraPerUnit ?? 0,
+          lastRetailPrice: existing?.lastRetailPrice ?? 0,
+          piecesPerBox: existing?.piecesPerBox ?? 1,
+          piecesPerPack: existing?.piecesPerPack ?? 1,
+          packsPerBox: existing?.packsPerBox ?? 1,
+          currentStock: line.currentStock ?? existing?.currentStock ?? 0,
+          shortKey: line.shortKey ?? existing?.shortKey,
+          serialNo: line.serialNo ?? existing?.serialNo
+        });
+        const discAmt = Number(line.discountAmount ?? 0);
+        const qty = Number(line.quantity);
+        const price = Number(line.unitPrice ?? 0);
+        const layerId = Number((line as { inventoryLayerId?: number }).inventoryLayerId || 0);
+        this.lines.push(
+          this.fb.group({
+            productId: [productId],
+            selectedName: [line.productName || existing?.productName || ''],
+            inventoryLayerId: [layerId > 0 ? layerId : null],
+            batchGroupKey: [null as string | null],
+            quantity: [qty, [Validators.min(0.0001)]],
+            unitPrice: [price, [Validators.min(0)]],
+            discountAmount: [discAmt, [Validators.min(0)]],
+            discountPercent: [this.percentFromAmount(qty, price, discAmt), [Validators.min(0)]],
+            saleUnit: ['piece' as SaleUnit]
+          })
+        );
+      }
+    } finally {
+      this.ensureTrailingEmptyLine();
     }
-    this.ensureTrailingEmptyLine();
+
     this.suppressReceivedSync = false;
-    this.syncPaymentsFromMode(true);
+    this.syncPaymentsFromMode(this.receivedAmountTouched);
     if (!this.taxManuallyEdited) this.syncAutoTax();
     this.refreshStockWarning();
     this.hydrateDraftLineProducts();
@@ -2487,8 +3712,61 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.suppressDraftPersist = false;
     const payload = this.buildDraftPayload();
     if (payload) this.txnHold.saveActiveDraft(payload);
+    this.ensurePosFormReady();
     this.cdr.detectChanges();
-    setTimeout(() => this.focusCustomerField(), 0);
+    setTimeout(() => {
+      if (this.filledLineIndices.length > 0) {
+        focusLineQuantity(this.filledLineIndices[this.filledLineIndices.length - 1]);
+      } else {
+        this.focusProductSearch();
+      }
+    }, 0);
+  }
+
+  private collectFilledSaleLines(): SaleHoldFormValue['lines'] {
+    return this.lines.controls
+      .map(c => c.getRawValue() as SaleHoldFormValue['lines'][number])
+      .filter(l => Number(l?.productId) > 0 && Number(l?.quantity) > 0)
+      .map(l => {
+        const productId = Number(l.productId);
+        const p = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
+        return {
+          ...l,
+          productId,
+          quantity: Number(l.quantity),
+          unitPrice: Number(l.unitPrice ?? p?.sellingPrice ?? 0),
+          discountAmount: Number(l.discountAmount ?? 0),
+          productName: p?.productName ?? l.productName,
+          sku: p?.sku ?? l.sku,
+          currentStock: p?.currentStock ?? l.currentStock,
+          shortKey: p?.shortKey ?? l.shortKey,
+          serialNo: p?.serialNo ?? l.serialNo
+        };
+      });
+  }
+
+  private normalizeHoldSaleLines(raw: unknown): SaleHoldFormValue['lines'] {
+    const list = Array.isArray(raw) ? raw : [];
+    const out: SaleHoldFormValue['lines'] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const productId = Number(rec['productId'] ?? rec['ProductId'] ?? 0);
+      const quantity = Number(rec['quantity'] ?? rec['Quantity'] ?? 0);
+      if (!(productId > 0) || !(quantity > 0)) continue;
+      out.push({
+        productId,
+        quantity,
+        unitPrice: Number(rec['unitPrice'] ?? rec['UnitPrice'] ?? rec['unitCost'] ?? rec['UnitCost'] ?? 0),
+        discountAmount: Number(rec['discountAmount'] ?? rec['DiscountAmount'] ?? 0),
+        productName: String(rec['productName'] ?? rec['ProductName'] ?? ''),
+        sku: String(rec['sku'] ?? rec['Sku'] ?? ''),
+        currentStock: Number(rec['currentStock'] ?? rec['CurrentStock'] ?? 0),
+        shortKey: (rec['shortKey'] ?? rec['ShortKey'] ?? null) as string | null,
+        serialNo: (rec['serialNo'] ?? rec['SerialNo'] ?? null) as string | null
+      });
+    }
+    return out;
   }
 
   /** Reload name/stock for draft lines after Alt+P or page resume (catalog starts empty). */
@@ -2647,6 +3925,7 @@ export class SalesComponent implements OnInit, OnDestroy {
       const sku = String(l['sku'] ?? l['Sku'] ?? '');
       const qty = Number(l['quantity'] ?? l['Quantity'] ?? 0);
       const unitPrice = Number(l['unitPrice'] ?? l['UnitPrice'] ?? 0);
+      const discountAmount = Number(l['discountAmount'] ?? l['DiscountAmount'] ?? 0);
       if (productId > 0) {
         const existing = this.productCache.get(productId) ?? this.products.find(x => x.productId === productId);
         this.productCache.set(productId, {
@@ -2654,6 +3933,14 @@ export class SalesComponent implements OnInit, OnDestroy {
           productName: productName || existing?.productName || '',
           sku: sku || existing?.sku || '',
           sellingPrice: unitPrice,
+          purchaseCost: Number(l['unitCost'] ?? l['UnitCost'] ?? existing?.purchaseCost ?? 0),
+          lastGrossCost: existing?.lastGrossCost ?? 0,
+          lastTpPercent: existing?.lastTpPercent ?? 0,
+          lastExtraPerUnit: existing?.lastExtraPerUnit ?? 0,
+          lastRetailPrice: existing?.lastRetailPrice ?? 0,
+          piecesPerBox: existing?.piecesPerBox ?? 1,
+          piecesPerPack: existing?.piecesPerPack ?? 1,
+          packsPerBox: existing?.packsPerBox ?? 1,
           currentStock: existing?.currentStock ?? 0,
           shortKey: existing?.shortKey,
           serialNo: existing?.serialNo
@@ -2663,10 +3950,20 @@ export class SalesComponent implements OnInit, OnDestroy {
           (this.editOriginalQtyByProduct.get(productId) ?? 0) + qty
         );
       }
+      const safeQty = qty > 0 ? qty : 1;
+      const safePrice = Number.isFinite(unitPrice) ? unitPrice : 0;
+      const safeDisc = Number.isFinite(discountAmount) ? Math.max(0, discountAmount) : 0;
+      const layerId = Number(l['inventoryLayerId'] ?? l['InventoryLayerId'] ?? 0);
       return this.fb.group({
         productId: [productId > 0 ? productId : null],
-        quantity: [qty > 0 ? qty : 1, [Validators.min(0.0001)]],
-        unitPrice: [Number.isFinite(unitPrice) ? unitPrice : 0, [Validators.min(0)]]
+        selectedName: [productName],
+        inventoryLayerId: [layerId > 0 ? layerId : null],
+        batchGroupKey: [null as string | null],
+        quantity: [safeQty, [Validators.min(0.0001)]],
+        unitPrice: [safePrice, [Validators.min(0)]],
+        discountAmount: [safeDisc, [Validators.min(0)]],
+        discountPercent: [this.percentFromAmount(safeQty, safePrice, safeDisc), [Validators.min(0)]],
+        saleUnit: ['piece' as SaleUnit]
       });
     });
     lineGroups.push(this.createLine());
@@ -2678,6 +3975,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.editOriginalBalanceAmount = Math.max(0, balance);
     this.editOriginalCustomerId = customerId != null && customerId > 0 ? customerId : null;
     this.partialPayAmount = cashReceived > 0 ? cashReceived : paid;
+    this.receivedAmountTouched = true;
     if (this.partialPayAmount <= 0.009) this.paymentMode = 'credit';
     else if (balance > 0.009) this.paymentMode = 'partial';
     else this.paymentMode = 'cash';
@@ -2692,10 +3990,7 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.hydrateCancel$.next();
     this.hydrateDraftLineProducts();
     this.cdr.detectChanges();
-    setTimeout(() => {
-      if (this.editingSaleId) this.focusProductSearch();
-      else this.focusCustomerField();
-    }, 0);
+    setTimeout(() => this.focusProductSearch(), 0);
   }
 
   cancel(): void {
@@ -2771,9 +4066,18 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   private startNewFormAfterSave(savedMessage: string): void {
     this.txnHold.clearActiveDraft('sale');
-    this.router.navigate(['/transactions/sales'], { replaceUrl: true });
+    void this.router.navigate(['/transactions/sales'], { replaceUrl: true, queryParams: {} }).then(() => {
+      this.focusNewBillItemSearch();
+    });
     this.resetCreateForm(savedMessage);
     this.ensureSaleNavList(true);
+  }
+
+  /** Item search on a fresh bill — after the line grid and save dialog have finished updating. */
+  private focusNewBillItemSearch(): void {
+    const idx = this.trailingLineIndex;
+    if (idx >= 0) this.activeLineIndex = idx;
+    focusInputWhenReady('sale-line-product-search');
   }
 
   private buildPayments(): Array<{
@@ -2908,9 +4212,9 @@ export class SalesComponent implements OnInit, OnDestroy {
     }
 
     if (mode === 'digital') {
-      // PDF preview is the only feedback — no success dialog (avoids double modals).
-      this.startNewFormAfterSave('');
+      // Open the PDF modal first so a follow-up route reset cannot swallow the first paint.
       this.openDigitalReceiptPreview(saleId);
+      this.startNewFormAfterSave('');
       return;
     }
 
@@ -2936,9 +4240,13 @@ export class SalesComponent implements OnInit, OnDestroy {
 
   /** Build PDF and show preview modal — user can then Share / Download. */
   openDigitalReceiptPreview(saleId: number): void {
+    const requestId = ++this.pdfPreviewSeq;
+    this.pdfPreviewCancel$.next();
     this.closePdfReceiptPreview();
+    this.pdfReceiptError = '';
     this.pdfReceiptLoading = true;
     this.showPdfReceiptPreview = true;
+    this.pdfDocument.prefetchPdfLibs();
     this.cdr.detectChanges();
 
     this.api
@@ -2960,87 +4268,133 @@ export class SalesComponent implements OnInit, OnDestroy {
               )
             )
           );
-        })
+        }),
+        switchMap(({ sale, company, footer }) => {
+          const lines = (sale['lines'] as Array<Record<string, unknown>> | undefined) ?? [];
+          const payments = (sale['payments'] as Array<Record<string, unknown>> | undefined) ?? [];
+          const saleDateRaw = String(sale['saleDate'] ?? '');
+          const saleDate = saleDateRaw ? formatAppDateTime(saleDateRaw) : todayIsoDate();
+          const saleNumber = String(sale['saleNumber'] ?? saleId);
+          return from(this.branding.ensureLogo()).pipe(
+            switchMap(logoDataUrl =>
+              from(
+                this.pdfDocument.buildSaleReceiptPdf(
+                  {
+                    companyName: String(company.companyName || 'Shop'),
+                    tradeName: company.tradeName,
+                    address: company.address,
+                    city: company.city,
+                    phone: company.phone,
+                    email: company.email,
+                    currencyCode: company.currencyCode || 'PKR',
+                    logoDataUrl
+                  },
+                  {
+                    saleNumber,
+                    saleDate,
+                    customerName: String(sale['customerName'] ?? 'Walk-in'),
+                    paymentLabel: payments.length
+                      ? String(payments[0]['paymentMethodName'] ?? payments[0]['PaymentMethodName'] ?? '')
+                      : null,
+                    subTotal: (() => {
+                      const storedSub = Number(sale['subTotal'] ?? 0);
+                      const lineDisc = lines.reduce(
+                        (sum, l) => sum + Number(l['discountAmount'] ?? l['DiscountAmount'] ?? 0),
+                        0
+                      );
+                      return storedSub + lineDisc;
+                    })(),
+                    discountAmount: (() => {
+                      const invoiceDisc = Number(sale['discountAmount'] ?? 0);
+                      const lineDisc = lines.reduce(
+                        (sum, l) => sum + Number(l['discountAmount'] ?? l['DiscountAmount'] ?? 0),
+                        0
+                      );
+                      return invoiceDisc + lineDisc;
+                    })(),
+                    taxAmount: Number(sale['taxAmount'] ?? 0),
+                    grandTotal: Number(sale['grandTotal'] ?? 0),
+                    paidAmount: Number(sale['paidAmount'] ?? 0),
+                    balanceAmount: Number(sale['balanceAmount'] ?? 0),
+                    footer,
+                    documentTitle: this.clientProfile.isDistributorBill() ? 'SALE BILL' : 'INVOICE',
+                    partyHeading: this.clientProfile.isDistributorBill() ? 'CUSTOMER' : 'BILL TO',
+                    rateHeader: 'RATE',
+                    lines: lines.map(l => ({
+                      productName: String(l['productName'] ?? l['ProductName'] ?? 'Item'),
+                      quantity: Number(l['quantity'] ?? l['Quantity'] ?? 0),
+                      unitPrice: Number(l['unitPrice'] ?? l['UnitPrice'] ?? 0),
+                      lineTotal: Number(l['lineTotal'] ?? l['LineTotal'] ?? 0),
+                      discountAmount: Number(l['discountAmount'] ?? l['DiscountAmount'] ?? 0)
+                    }))
+                  }
+                )
+              )
+            ),
+            map(blob => ({
+              blob,
+              saleNumber,
+              grandTotal: Number(sale['grandTotal'] ?? 0)
+            }))
+          );
+        }),
+        takeUntil(this.pdfPreviewCancel$),
+        takeUntil(this.destroy$)
       )
       .subscribe({
-        next: async ({ sale, company, footer }) => {
-          try {
-            const lines = (sale['lines'] as Array<Record<string, unknown>> | undefined) ?? [];
-            const payments = (sale['payments'] as Array<Record<string, unknown>> | undefined) ?? [];
-            const saleDateRaw = String(sale['saleDate'] ?? '');
-            const saleDate = saleDateRaw ? formatAppDateTime(saleDateRaw) : todayIsoDate();
-            const saleNumber = String(sale['saleNumber'] ?? saleId);
-
-            const blob = await this.pdfDocument.buildSaleReceiptPdf(
-              {
-                companyName: String(company.companyName || 'Shop'),
-                tradeName: company.tradeName,
-                address: company.address,
-                city: company.city,
-                phone: company.phone,
-                email: company.email,
-                currencyCode: company.currencyCode || 'PKR'
-              },
-              {
-                saleNumber,
-                saleDate,
-                customerName: String(sale['customerName'] ?? 'Walk-in'),
-                paymentLabel: payments.length
-                  ? String(payments[0]['paymentMethodName'] ?? payments[0]['PaymentMethodName'] ?? '')
-                  : null,
-                subTotal: Number(sale['subTotal'] ?? 0),
-                discountAmount: Number(sale['discountAmount'] ?? 0),
-                taxAmount: Number(sale['taxAmount'] ?? 0),
-                grandTotal: Number(sale['grandTotal'] ?? 0),
-                paidAmount: Number(sale['paidAmount'] ?? 0),
-                balanceAmount: Number(sale['balanceAmount'] ?? 0),
-                footer,
-                documentTitle: this.clientProfile.isDistributorBill() ? 'SALE BILL' : 'INVOICE',
-                partyHeading: this.clientProfile.isDistributorBill() ? 'CUSTOMER' : 'BILL TO',
-                rateHeader: 'RATE',
-                lines: lines.map(l => ({
-                  productName: String(l['productName'] ?? l['ProductName'] ?? 'Item'),
-                  quantity: Number(l['quantity'] ?? l['Quantity'] ?? 0),
-                  unitPrice: Number(l['unitPrice'] ?? l['UnitPrice'] ?? 0),
-                  lineTotal: Number(l['lineTotal'] ?? l['LineTotal'] ?? 0)
-                }))
-              }
-            );
-
-            this.pdfReceiptFilename = `Receipt-${saleNumber}.pdf`;
-            this.pdfReceiptShareText = `Receipt ${saleNumber} — Total ${Number(sale['grandTotal'] ?? 0).toFixed(2)}`;
-            this.pdfReceiptBlob = blob;
-            this.pdfReceiptObjectUrl = URL.createObjectURL(blob);
-            this.pdfReceiptUrl = this.sanitizer.bypassSecurityTrustResourceUrl(this.pdfReceiptObjectUrl);
-          } catch {
-            this.showPdfReceiptPreview = false;
-            this.errorMessage = 'Could not create PDF receipt.';
-          } finally {
-            this.pdfReceiptLoading = false;
-            this.cdr.detectChanges();
-          }
+        next: ({ blob, saleNumber, grandTotal }) => {
+          if (requestId !== this.pdfPreviewSeq) return;
+          this.showPdfPreview(blob, `Receipt-${saleNumber}.pdf`, `Receipt ${saleNumber} — Total ${grandTotal.toFixed(2)}`);
         },
         error: err => {
-          this.showPdfReceiptPreview = false;
+          if (requestId !== this.pdfPreviewSeq) return;
           this.pdfReceiptLoading = false;
-          this.errorMessage = getApiErrorMessage(err, 'Could not prepare digital receipt.');
+          this.pdfReceiptError = getApiErrorMessage(err, 'Could not prepare digital receipt.');
           this.cdr.detectChanges();
         }
       });
+  }
+
+  private showPdfPreview(blob: Blob, filename: string, shareText: string): void {
+    this.pdfReceiptFilename = filename;
+    this.pdfReceiptShareText = shareText;
+    this.pdfReceiptBlob = blob;
+    this.pdfReceiptError = '';
+    this.pdfReceiptLoading = false;
+    this.showPdfReceiptPreview = true;
+    this.cdr.detectChanges();
+
+    // WebView2/Chrome often skip the first blob PDF if the iframe is created in the same paint.
+    setTimeout(() => {
+      if (!this.showPdfReceiptPreview || this.pdfReceiptBlob !== blob) return;
+      if (this.pdfReceiptObjectUrl) URL.revokeObjectURL(this.pdfReceiptObjectUrl);
+      this.pdfReceiptObjectUrl = URL.createObjectURL(blob);
+      this.pdfReceiptUrl = this.sanitizer.bypassSecurityTrustResourceUrl(this.pdfReceiptObjectUrl);
+      this.cdr.detectChanges();
+      setTimeout(() => {
+        const frame = document.querySelector('.receipt-preview__frame--pdf') as HTMLIFrameElement | null;
+        if (frame && this.pdfReceiptObjectUrl) {
+          frame.src = this.pdfReceiptObjectUrl;
+        }
+      }, 0);
+    }, 50);
   }
 
   closePdfReceiptPreview(): void {
     if (this.pdfReceiptObjectUrl) {
       URL.revokeObjectURL(this.pdfReceiptObjectUrl);
     }
+    const returnToItemSearch = this.showPdfReceiptPreview && this.showForm && !this.viewId && !this.editingSaleId;
     this.showPdfReceiptPreview = false;
     this.pdfReceiptLoading = false;
+    this.pdfReceiptError = '';
     this.pdfReceiptUrl = null;
     this.pdfReceiptObjectUrl = null;
     this.pdfReceiptBlob = null;
     this.pdfReceiptFilename = '';
     this.pdfReceiptShareText = '';
     this.pdfReceiptSharing = false;
+    if (returnToItemSearch) this.focusNewBillItemSearch();
   }
 
   downloadPdfReceipt(): void {
@@ -3048,23 +4402,16 @@ export class SalesComponent implements OnInit, OnDestroy {
     this.pdfShare.downloadPdf(this.pdfReceiptBlob, this.pdfReceiptFilename || 'Receipt.pdf');
   }
 
-  async sharePdfReceipt(): Promise<void> {
-    if (!this.pdfReceiptBlob || this.pdfReceiptSharing) return;
-    this.pdfReceiptSharing = true;
-    this.cdr.markForCheck();
-    try {
-      await this.pdfShare.sharePdf(
-        this.pdfReceiptBlob,
-        this.pdfReceiptFilename || 'Receipt.pdf',
-        this.pdfReceiptShareText || 'Sale receipt'
-      );
-      // No success toast — preview stays open so user can share again or close.
-    } catch {
-      this.errorMessage = 'Could not share PDF.';
-    } finally {
-      this.pdfReceiptSharing = false;
-      this.cdr.detectChanges();
+  get whatsappShareHref(): string {
+    return whatsAppSendUrl(this.pdfReceiptShareText || 'Sale receipt');
+  }
+
+  onSharePdfClick(event: MouseEvent): void {
+    if (!this.pdfReceiptBlob || this.pdfReceiptLoading) {
+      event.preventDefault();
+      return;
     }
+    this.message = 'WhatsApp opened.';
   }
 
   private performSave(mode: TxnSaveConfirmMode = 'none'): void {
@@ -3072,13 +4419,32 @@ export class SalesComponent implements OnInit, OnDestroy {
 
     const v = this.form.getRawValue();
     const lines = (v.lines as Array<Record<string, unknown>>)
-      .map(l => ({
-        productId: Number(l['productId']),
-        quantity: Number(l['quantity']),
-        unitPrice: Number(l['unitPrice']),
-        discountAmount: 0,
-        taxAmount: 0
-      }))
+      .map(l => {
+        const productId = Number(l['productId']);
+        const enteredQty = Number(l['quantity']);
+        const enteredPrice = Number(l['unitPrice']);
+        const unit = this.showPurchasePacking ? String(l['saleUnit'] || 'piece') : 'piece';
+        const factor = this.saleUnitFactor(productId, unit);
+        const quantity = enteredQty * factor;
+        const unitPrice = factor > 1
+          ? Math.round((enteredPrice / factor) * 100) / 100
+          : enteredPrice;
+        const discountAmount = this.lineDiscountRs({
+          quantity: enteredQty,
+          unitPrice: enteredPrice,
+          discountAmount: Number(l['discountAmount'] || 0),
+          discountPercent: Number(l['discountPercent'] || 0)
+        });
+        const inventoryLayerId = Number(l['inventoryLayerId'] || 0);
+        return {
+          productId,
+          quantity,
+          unitPrice,
+          discountAmount,
+          taxAmount: 0,
+          ...(inventoryLayerId > 0 ? { inventoryLayerId } : {})
+        };
+      })
       .filter(l => l.productId > 0 && l.quantity > 0);
 
     this.saving = true;

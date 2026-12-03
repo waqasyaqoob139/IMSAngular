@@ -9,6 +9,7 @@
     [class.is-invalid]="invalid"
     [disabled]="disabled"
     [attr.data-txn-focus]="txnFocus || null"
+    [attr.title]="displayLabel"
     [attr.aria-expanded]="open"
     aria-haspopup="listbox"
     (click)="toggle($event)"
@@ -51,7 +52,10 @@
           <span class="searchable-select__create-mark">+</span>
           <span>Add "{{ item.label }}"</span>
         </ng-container>
-        <ng-template #existingOption>{{ item.label }}</ng-template>
+        <ng-template #existingOption>
+          <span class="searchable-select__option-main">{{ item.label }}</span>
+          <span *ngIf="item.detail" class="searchable-select__option-detail">{{ item.detail }}</span>
+        </ng-template>
       </li>
       <li *ngIf="visibleItems.length === 0" class="searchable-select__empty">No matches</li>
     </ul>

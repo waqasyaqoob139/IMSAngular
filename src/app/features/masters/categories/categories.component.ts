@@ -126,11 +126,11 @@ export class CategoriesComponent implements OnInit {
 
     req.pipe(finalize(() => (this.saving = false))).subscribe({
       next: () => {
+        const saved = this.editingId ? 'Category updated.' : 'Category created.';
         this.lookupsService.invalidate();
-        this.message = this.editingId ? 'Category updated.' : 'Category created.';
-        this.showForm = false;
-        this.editingId = null;
         this.load();
+        this.openCreate();
+        this.message = saved;
       },
       error: err => (this.errorMessage = err?.error?.message ?? 'Save failed.')
     });

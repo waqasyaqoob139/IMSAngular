@@ -1,12 +1,13 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
-import { Subject, debounceTime, distinctUntilChanged, finalize, switchMap, takeUntil } from 'rxjs';
+import { Subject, debounceTime, distinctUntilChanged, finalize, firstValueFrom, switchMap, takeUntil } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ExportPrintService } from '../../../core/services/export-print.service';
-import { PaginatedList } from '../../../core/models/api.models';
+import { whatsAppSendUrl } from '../../../core/services/pdf-share.service';
+import { PaginatedList, getApiErrorMessage } from '../../../core/models/api.models';
 import { ListPagination, QueryParams } from '../../../core/utils/list-pagination';
 import { mapNamedOptions, SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
-import { businessTodayIsoDate, formatAppDate } from '../../../core/utils/date-format';
+import { businessTodayIsoDate, formatAppDate, isoToLocalDate } from '../../../core/utils/date-format';
 import { ReportSummaryCard } from '../../../shared/components/report-summary/report-summary.component';
 import { LookupsService } from '../../../core/services/lookups.service';
 
@@ -77,6 +78,19 @@ interface StockReportRow {
   weightedAverageCost: number;
   inventoryValue: number;
   sellingPrice: number;
+}
+
+interface StockReportSummary {
+  itemCount: number;
+  outOfStockCount: number;
+  lowStockCount: number;
+  totalQuantity: number;
+  totalValue: number;
+}
+
+interface StockReport {
+  summary: StockReportSummary;
+  items: PaginatedList<StockReportRow>;
 }
 
 interface ProfitReport {
@@ -201,6 +215,7 @@ type ExpenseView = 'detail' | 'category';
 export class ReportsHubComponent implements OnInit, OnDestroy {
   activeTab: 'sales' | 'purchases' | 'stock' | 'profit' | 'expenses' | 'item-sales' = 'sales';
   loading = false;
+  loadError = '';
   fromDate = '';
   toDate = '';
   search = '';
@@ -255,6 +270,8 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   salesReport: SalesReport | null = null;
   purchaseReport: PurchaseReport | null = null;
   stockRows: StockReportRow[] = [];
+  stockSummary: StockReportSummary | null = null;
+  stockPagination = new ListPagination();
   expenseRows: ExpenseReportRow[] = [];
   itemSalesReport: ItemSalesReport | null = null;
   customerSalesReport: CustomerSalesReport | null = null;
@@ -266,8 +283,11 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
 
   private readonly destroy$ = new Subject<void>();
   private readonly productSearch$ = new Subject<string>();
+  private readonly customerSearch$ = new Subject<string>();
+  private readonly supplierSearch$ = new Subject<string>();
   private readonly salesReload$ = new Subject<void>();
   private readonly purchasesReload$ = new Subject<void>();
+  private readonly stockReload$ = new Subject<void>();
 
   get productSelectOptions(): SearchableSelectOption[] {
     return mapNamedOptions(this.products);
@@ -298,9 +318,15 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
 
     this.setDateRange();
     this.applyRouteFilters();
-    this.loadLookups();
-    this.loadProducts();
     this.bindProductSearch();
+    this.bindPartySearch();
+    this.bindStockReload();
+    // Stock report does not need customer/supplier/product pickers — loading them
+    // on a weak client makes the page look stuck while stock is also loading.
+    if (this.activeTab === 'sales' || this.activeTab === 'purchases') {
+      this.loadLookups();
+      this.loadProducts();
+    }
     this.bindSalesReload();
     this.bindPurchasesReload();
     this.reloadActiveReport();
@@ -389,7 +415,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
         if (this.purchaseView === 'supplier') return this.supplierPurchaseRows.length;
         return this.purchaseRows.length;
       case 'stock':
-        return this.stockRows.length;
+        return this.stockSummary?.itemCount ?? this.stockRows.length;
       case 'expenses':
         return this.expenseView === 'category' ? this.expenseCategoryRows.length : this.expenseRows.length;
       case 'item-sales':
@@ -450,11 +476,11 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   }
 
   get stockOutOfStockCount(): number {
-    return this.stockRows.reduce((sum, r) => sum + (r.currentStock <= 0 ? 1 : 0), 0);
+    return this.stockSummary?.outOfStockCount ?? 0;
   }
 
   get stockLowCount(): number {
-    return this.stockRows.reduce((sum, r) => sum + (r.currentStock > 0 && r.currentStock <= 5 ? 1 : 0), 0);
+    return this.stockSummary?.lowStockCount ?? 0;
   }
 
   get stockAsOfDate(): string {
@@ -468,11 +494,11 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   }
 
   get stockAvailableTotal(): number {
-    return this.stockRows.reduce((sum, r) => sum + Number(r.currentStock || 0), 0);
+    return this.stockSummary?.totalQuantity ?? 0;
   }
 
   get stockValueTotal(): number {
-    return this.stockRows.reduce((sum, r) => sum + this.stockRateAmount(r), 0);
+    return this.stockSummary?.totalValue ?? 0;
   }
 
   get expenseTotal(): number {
@@ -522,11 +548,11 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const today = new Date();
-    const start = new Date(today);
-    start.setDate(1);
+    const todayIso = businessTodayIsoDate();
+    const today = isoToLocalDate(todayIso) ?? new Date();
+    const start = new Date(today.getFullYear(), today.getMonth(), 1);
     this.fromDate = this.toIsoDate(start);
-    this.toDate = this.toIsoDate(today);
+    this.toDate = todayIso;
   }
 
   private setTodayRange(): void {
@@ -550,6 +576,14 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
 
   onProductSearch(query: string): void {
     this.productSearch$.next(query.trim());
+  }
+
+  onCustomerSearch(query: string): void {
+    this.customerSearch$.next(query.trim());
+  }
+
+  onSupplierSearch(query: string): void {
+    this.supplierSearch$.next(query.trim());
   }
 
   reloadActiveReport(): void {
@@ -617,27 +651,25 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   }
 
   loadStock(): void {
-    this.loading = true;
-    const params: Record<string, string | number | boolean | undefined> = {};
-    const q = this.search.trim();
-    if (q) params['search'] = q;
+    this.stockReload$.next();
+  }
 
-    if (this.stockView === 'low') {
-      if (this.lowStockUseMinLevel) {
-        params['belowMinimumOnly'] = true;
-      } else {
-        params['maxStock'] = this.lowStockMax;
-      }
-    }
+  onStockPageChange(page: number): void {
+    this.stockPagination.pageNumber = page;
+    this.loadStock();
+  }
 
-    this.api
-      .get<StockReportRow[]>('/reports/stock', params)
-      .pipe(finalize(() => (this.loading = false)))
-      .subscribe({ next: res => (this.stockRows = res.data ?? []) });
+  onStockPageSizeChange(size: number): void {
+    this.stockPagination.pageSize = size;
+    this.stockPagination.reset();
+    this.loadStock();
   }
 
   onStockFiltersChange(): void {
-    if (this.activeTab === 'stock') this.loadStock();
+    if (this.activeTab === 'stock') {
+      this.stockPagination.reset();
+      this.loadStock();
+    }
   }
 
   onLowStockThresholdChange(value: unknown): void {
@@ -659,7 +691,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     if (this.toDate) params['toDate'] = this.toDate;
     this.api
       .get<ProfitReport>('/reports/profit', params)
-      .pipe(finalize(() => (this.loading = false)))
+      .pipe(finalize(() => (this.loading = false)), takeUntil(this.destroy$))
       .subscribe({ next: res => (this.profit = res.data ?? null) });
   }
 
@@ -670,7 +702,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     if (this.toDate) params['toDate'] = this.toDate;
     this.api
       .get<ExpenseReportRow[]>('/reports/expenses', params)
-      .pipe(finalize(() => (this.loading = false)))
+      .pipe(finalize(() => (this.loading = false)), takeUntil(this.destroy$))
       .subscribe({ next: res => (this.expenseRows = res.data ?? []) });
   }
 
@@ -720,7 +752,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.api
       .get<ItemSalesReport>('/reports/item-sales', this.buildSalesGroupParams())
-      .pipe(finalize(() => (this.loading = false)))
+      .pipe(finalize(() => (this.loading = false)), takeUntil(this.destroy$))
       .subscribe({ next: res => (this.itemSalesReport = res.data ?? null) });
   }
 
@@ -728,7 +760,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.api
       .get<CustomerSalesReport>('/reports/customer-sales', this.buildTxnReportParams())
-      .pipe(finalize(() => (this.loading = false)))
+      .pipe(finalize(() => (this.loading = false)), takeUntil(this.destroy$))
       .subscribe({ next: res => (this.customerSalesReport = res.data ?? null) });
   }
 
@@ -736,7 +768,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.api
       .get<ItemPurchaseReport>('/reports/item-purchases', this.buildPurchaseGroupParams())
-      .pipe(finalize(() => (this.loading = false)))
+      .pipe(finalize(() => (this.loading = false)), takeUntil(this.destroy$))
       .subscribe({ next: res => (this.itemPurchaseReport = res.data ?? null) });
   }
 
@@ -744,7 +776,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.api
       .get<SupplierPurchaseReport>('/reports/supplier-purchases', this.buildTxnReportParams())
-      .pipe(finalize(() => (this.loading = false)))
+      .pipe(finalize(() => (this.loading = false)), takeUntil(this.destroy$))
       .subscribe({ next: res => (this.supplierPurchaseReport = res.data ?? null) });
   }
 
@@ -779,6 +811,65 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
       )
       .subscribe({
         next: res => (this.purchaseReport = res.data ?? null)
+      });
+  }
+
+  /** All filtered stock rows in one query. The grid stays on the current page. */
+  private async fetchAllStockRows(): Promise<StockReportRow[]> {
+    const total = this.stockPagination.totalCount;
+    if (total > 0 && this.stockRows.length >= total) return this.stockRows;
+
+    const params: Record<string, string | number | boolean | undefined> = {
+      pageNumber: 1,
+      pageSize: 0
+    };
+    const q = this.search.trim();
+    if (q) params['search'] = q;
+    if (this.stockView === 'low') {
+      if (this.lowStockUseMinLevel) params['belowMinimumOnly'] = true;
+      else params['maxStock'] = this.lowStockMax;
+    }
+
+    const res = await firstValueFrom(this.api.get<StockReport>('/reports/stock', params));
+    return res.data?.items?.items ?? [];
+  }
+
+  private bindStockReload(): void {
+    this.stockPagination.pageSize = 50;
+    this.stockReload$
+      .pipe(
+        switchMap(() => {
+          this.loading = true;
+          this.loadError = '';
+          const params: Record<string, string | number | boolean | undefined> = {
+            pageNumber: this.stockPagination.pageNumber,
+            pageSize: this.stockPagination.pageSize
+          };
+          const q = this.search.trim();
+          if (q) params['search'] = q;
+          if (this.stockView === 'low') {
+            if (this.lowStockUseMinLevel) {
+              params['belowMinimumOnly'] = true;
+            } else {
+              params['maxStock'] = this.lowStockMax;
+            }
+          }
+          return this.api.get<StockReport>('/reports/stock', params).pipe(finalize(() => (this.loading = false)));
+        }),
+        takeUntil(this.destroy$)
+      )
+      .subscribe({
+        next: res => {
+          const report = res.data;
+          this.stockSummary = report?.summary ?? null;
+          this.stockRows = report?.items?.items ?? [];
+          this.stockPagination.applyResponse(report?.items);
+        },
+        error: err => {
+          this.stockSummary = null;
+          this.stockRows = [];
+          this.loadError = getApiErrorMessage(err, 'Stock report failed to load. Check API/SQL and try again.');
+        }
       });
   }
 
@@ -818,12 +909,31 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
   }
 
   private loadLookups(): void {
-    this.lookupsService.getLookups().subscribe({
-      next: data => {
-        this.customers = data.customers ?? [];
-        this.suppliers = data.suppliers ?? [];
-      }
-    });
+    this.customerSearch$.next('');
+    this.supplierSearch$.next('');
+  }
+
+  private bindPartySearch(): void {
+    this.customerSearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        switchMap(q => this.lookupsService.searchCustomers(q)),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(items => {
+        this.customers = this.lookupsService.mergeNamedOptions(this.customers, items, this.customerId);
+      });
+    this.supplierSearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        switchMap(q => this.lookupsService.searchSuppliers(q)),
+        takeUntil(this.destroy$)
+      )
+      .subscribe(items => {
+        this.suppliers = this.lookupsService.mergeNamedOptions(this.suppliers, items, this.supplierId);
+      });
   }
 
   private loadProducts(search = ''): void {
@@ -884,7 +994,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     this.exporting = true;
     this.exportMessage = '';
     try {
-      const payload = this.buildActiveExportPayload();
+      const payload = await this.buildActiveExportPayload();
       if (!payload || !payload.rows.length) {
         this.exportMessage = 'No rows to export.';
         return;
@@ -898,13 +1008,26 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
         filters: this.activeFilterChips
       });
       this.exportMessage = 'Excel downloaded.';
+    } catch {
+      this.exportMessage = 'Could not export.';
     } finally {
       this.exporting = false;
     }
   }
 
-  printActive(): void {
-    const payload = this.buildActiveExportPayload();
+  async printActive(): Promise<void> {
+    if (this.exporting) return;
+    this.exporting = true;
+    this.exportMessage = '';
+    let payload: Awaited<ReturnType<ReportsHubComponent['buildActiveExportPayload']>>;
+    try {
+      payload = await this.buildActiveExportPayload();
+    } catch {
+      this.exportMessage = 'Could not print.';
+      this.exporting = false;
+      return;
+    }
+    this.exporting = false;
     if (!payload || !payload.rows.length) {
       this.exportMessage = 'No rows to print.';
       return;
@@ -924,7 +1047,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     this.exportMessage = '';
 
     try {
-      const payload = this.buildActiveExportPayload();
+      const payload = await this.buildActiveExportPayload();
       if (!payload || !payload.rows.length) {
         this.exportMessage = 'No rows to export.';
         return;
@@ -945,16 +1068,28 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
       });
 
       if (result === 'empty') this.exportMessage = 'No rows to export.';
-      else if (result === 'shared') this.exportMessage = 'PDF shared.';
-      else if (result === 'downloaded') this.exportMessage = share ? 'PDF downloaded — open WhatsApp to send it.' : 'PDF downloaded.';
-      else if (result === 'cancelled') this.exportMessage = 'Share cancelled.';
+      else if (result === 'downloaded') {
+        this.exportMessage = share
+          ? 'WhatsApp opened. Attach the downloaded PDF and send.'
+          : 'PDF downloaded.';
+      }
       else this.exportMessage = 'Could not export PDF.';
     } finally {
       this.exporting = false;
     }
   }
 
-  private buildActiveExportPayload(): {
+  get whatsappShareHref(): string {
+    return whatsAppSendUrl(`${this.activeReportTitle} PDF`);
+  }
+
+  onSharePdfClick(event: MouseEvent): void {
+    if (this.loading || this.exporting) {
+      event.preventDefault();
+    }
+  }
+
+  private async buildActiveExportPayload(): Promise<{
     title: string;
     subtitle?: string;
     pdfFilename: string;
@@ -964,7 +1099,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     summaryLines?: Array<{ label: string; value: string }>;
     totalsRow?: Array<string | number>;
     orientation?: 'portrait' | 'landscape';
-  } | null {
+  } | null> {
     const period =
       this.activeTab === 'stock'
         ? `As of ${formatAppDate(this.stockAsOfDate)}`
@@ -1170,6 +1305,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
     }
 
     if (this.activeTab === 'stock') {
+      const stockRows = await this.fetchAllStockRows();
       return {
         title: this.stockView === 'low' ? 'Low Stock Report' : 'Stock Report',
         subtitle: period,
@@ -1185,7 +1321,7 @@ export class ReportsHubComponent implements OnInit, OnDestroy {
           { header: 'Available Stock', align: 'right' },
           { header: 'Stock Rate', align: 'right' }
         ],
-        rows: this.stockRows.map(r => [
+        rows: stockRows.map(r => [
           r.productName,
           this.fmt(r.currentStock),
           this.fmt(this.stockRateAmount(r))

@@ -1,11 +1,15 @@
 import { Injectable } from '@angular/core';
 import { Observable, of } from 'rxjs';
-import { catchError, map } from 'rxjs/operators';
+import { catchError, map, tap } from 'rxjs/operators';
 import { getApiErrorMessage } from '../models/api.models';
 import { ApiService } from './api.service';
 
+const WORKSTATION_PRINTER_KEY = 'ims.workstationPrinterName';
+
 export interface ReceiptPrintSettings {
   thermalPrinterName?: string | null;
+  shopDefaultPrinterName?: string | null;
+  myPrinterName?: string | null;
   thermalPaperWidthMm: number;
   autoPrintSaleReceipt: boolean;
   invoiceFooter?: string | null;
@@ -28,6 +32,25 @@ export class SaleReceiptService {
 
   constructor(private api: ApiService) {}
 
+  /** Printer chosen for this browser/PC (highest priority when printing). */
+  getWorkstationPrinterName(): string {
+    try {
+      return (localStorage.getItem(WORKSTATION_PRINTER_KEY) || '').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  setWorkstationPrinterName(name: string | null | undefined): void {
+    const value = (name || '').trim();
+    try {
+      if (value) localStorage.setItem(WORKSTATION_PRINTER_KEY, value);
+      else localStorage.removeItem(WORKSTATION_PRINTER_KEY);
+    } catch {
+      /* ignore quota / private mode */
+    }
+  }
+
   loadSettings(): Observable<ReceiptPrintSettings> {
     return this.api.get<ReceiptPrintSettings>('/print/receipt-settings').pipe(
       map(res => {
@@ -49,9 +72,26 @@ export class SaleReceiptService {
     return this.api.get<string[]>('/print/printers').pipe(map(res => res.data ?? []));
   }
 
+  saveMyPrinter(printerName: string | null | undefined): Observable<void> {
+    const name = (printerName || '').trim();
+    return this.api.put<unknown>('/print/my-printer', { printerName: name || null }).pipe(
+      tap(() => {
+        if (this.cachedSettings) {
+          this.cachedSettings = {
+            ...this.cachedSettings,
+            myPrinterName: name || null,
+            thermalPrinterName: name || this.cachedSettings.shopDefaultPrinterName || null
+          };
+        }
+      }),
+      map(() => undefined)
+    );
+  }
+
   /** Sends receipt directly to the configured Windows thermal printer (no browser dialog). */
   printSaleReceipt(saleId: number): Observable<SaleReceiptPrintOutcome> {
-    return this.api.post<PrintSaleReceiptResult>(`/print/sales/${saleId}`, {}).pipe(
+    const printerName = this.getWorkstationPrinterName() || undefined;
+    return this.api.post<PrintSaleReceiptResult>(`/print/sales/${saleId}`, { printerName: printerName || null }).pipe(
       map(res => this.toPrintOutcome(res.data)),
       catchError(err =>
         of({
@@ -97,7 +137,7 @@ export class SaleReceiptService {
 
     return {
       printed: false,
-      message: message || 'Receipt was not printed. Set the thermal printer name in Settings.'
+      message: message || 'Receipt was not printed. Set the printer in Settings → Receipt.'
     };
   }
 }

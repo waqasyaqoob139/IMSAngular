@@ -123,11 +123,11 @@ export class LocationsComponent implements OnInit {
 
     req.pipe(finalize(() => (this.saving = false))).subscribe({
       next: () => {
+        const saved = this.editingId ? 'Location updated.' : 'Location created.';
         this.lookupsService.invalidate();
-        this.message = this.editingId ? 'Location updated.' : 'Location created.';
-        this.showForm = false;
-        this.editingId = null;
         this.load();
+        this.openCreate();
+        this.message = saved;
       },
       error: err => (this.errorMessage = err?.error?.message ?? 'Save failed.')
     });

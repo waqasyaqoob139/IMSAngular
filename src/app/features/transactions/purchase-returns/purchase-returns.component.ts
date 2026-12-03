@@ -1,14 +1,15 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { FormArray, FormBuilder, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { finalize } from 'rxjs';
+import { Subject, debounceTime, distinctUntilChanged, finalize, switchMap, takeUntil } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
+import { UiDialogService } from '../../../core/services/ui-dialog.service';
 import { getApiErrorMessage, PaginatedList } from '../../../core/models/api.models';
 import { blockSaveIfInvalid } from '../../../core/utils/form-validation';
 import { ListPagination } from '../../../core/utils/list-pagination';
 import { SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { focusLineField, focusNextHeaderField, focusTxnSelector, PURCHASE_RETURN_HEADER_FOCUS_KEYS } from '../../../core/utils/txn-keyboard';
-import { todayIsoDate } from '../../../core/utils/date-format';
+import { formatAppDate, todayIsoDate } from '../../../core/utils/date-format';
 
 interface ReturnListItem {
   purchaseReturnId: number;
@@ -23,8 +24,10 @@ interface ReturnListItem {
 interface PurchaseOption {
   purchaseId: number;
   purchaseNumber: string;
+  invoiceDate?: string;
   supplierName: string;
   grandTotal: number;
+  itemsSummary?: string;
 }
 
 interface PurchaseLine {
@@ -35,12 +38,40 @@ interface PurchaseLine {
   unitCost: number;
 }
 
+interface PurchaseReturnDetailLine {
+  purchaseReturnLineId: number;
+  purchaseLineId: number;
+  productId: number;
+  productName: string;
+  returnQuantity: number;
+  unitCost: number;
+  lineTotal: number;
+}
+
+interface PurchaseReturnDetail {
+  purchaseReturnId: number;
+  purchaseReturnNumber: string;
+  purchaseId: number;
+  purchaseNumber: string;
+  supplierId: number;
+  supplierName: string;
+  returnDate: string;
+  locationId: number;
+  locationName: string;
+  reason?: string | null;
+  subTotal: number;
+  taxAmount: number;
+  grandTotal: number;
+  lines: PurchaseReturnDetailLine[];
+}
+
 @Component({
   selector: 'app-purchase-returns',
   templateUrl: './purchase-returns.component.html',
+  styleUrls: ['./purchase-returns.component.scss'],
   standalone: false
 })
-export class PurchaseReturnsComponent implements OnInit {
+export class PurchaseReturnsComponent implements OnInit, OnDestroy {
   items: ReturnListItem[] = [];
   purchases: PurchaseOption[] = [];
   loading = false;
@@ -48,19 +79,24 @@ export class PurchaseReturnsComponent implements OnInit {
   loadingDetail = false;
   showForm = false;
   viewId: number | null = null;
-  viewDetail: Record<string, unknown> | null = null;
+  viewDetail: PurchaseReturnDetail | null = null;
   loadingView = false;
+  deleting = false;
   search = '';
   pagination = new ListPagination();
   message = '';
   errorMessage = '';
   form;
+  private selectedPurchase: PurchaseOption | null = null;
+  private readonly destroy$ = new Subject<void>();
+  private readonly purchaseSearch$ = new Subject<string>();
 
   constructor(
     private api: ApiService,
     private fb: FormBuilder,
     private route: ActivatedRoute,
-    private router: Router
+    private router: Router,
+    private dialogs: UiDialogService
   ) {
     this.form = this.fb.group({
       purchaseId: [null as number | null, Validators.required],
@@ -72,8 +108,14 @@ export class PurchaseReturnsComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.bindPurchaseSearch();
     this.loadPurchases();
     this.route.queryParams.subscribe(() => this.resolveViewFromRoute());
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 
   private resolveViewFromRoute(): void {
@@ -93,10 +135,12 @@ export class PurchaseReturnsComponent implements OnInit {
     this.loadingView = true;
     this.viewDetail = null;
     this.api
-      .get<Record<string, unknown>>(`/purchase-returns/${id}`)
+      .get<PurchaseReturnDetail>(`/purchase-returns/${id}`)
       .pipe(finalize(() => (this.loadingView = false)))
       .subscribe({
-        next: res => (this.viewDetail = res.data ?? null),
+        next: res => {
+          this.viewDetail = res.data || null;
+        },
         error: () => (this.errorMessage = 'Failed to load return detail.')
       });
   }
@@ -109,15 +153,88 @@ export class PurchaseReturnsComponent implements OnInit {
     this.openList();
   }
 
+  async deleteReturn(item: ReturnListItem): Promise<void> {
+    if (this.loading || this.deleting) return;
+    await this.deleteReturnById(item.purchaseReturnId, item.purchaseReturnNumber, () => {
+      this.items = this.items.filter(r => r.purchaseReturnId !== item.purchaseReturnId);
+      this.message = `Return ${item.purchaseReturnNumber} deleted. Stock and ledger restored.`;
+    });
+  }
+
+  async deleteReturnFromView(): Promise<void> {
+    if (!this.viewId || !this.viewDetail || this.deleting) return;
+    const number = this.viewDetail.purchaseReturnNumber;
+    const id = this.viewId;
+    await this.deleteReturnById(id, number, () => {
+      this.items = this.items.filter(r => r.purchaseReturnId !== id);
+      this.closeView();
+      this.message = `Return ${number} deleted. Stock and ledger restored.`;
+    });
+  }
+
+  private async deleteReturnById(
+    purchaseReturnId: number,
+    purchaseReturnNumber: string,
+    onSuccess: () => void
+  ): Promise<void> {
+    if (!(await this.dialogs.confirm(
+      `Delete return ${purchaseReturnNumber}? Stock will be restored and supplier ledger will be reversed.`,
+      { title: 'Delete Return', severity: 'danger', confirmLabel: 'Delete' }
+    ))) return;
+
+    this.deleting = true;
+    this.errorMessage = '';
+    this.api
+      .delete<number>(`/purchase-returns/${purchaseReturnId}`)
+      .pipe(finalize(() => (this.deleting = false)))
+      .subscribe({
+        next: () => onSuccess(),
+        error: err => (this.errorMessage = getApiErrorMessage(err, 'Could not delete this return.'))
+      });
+  }
+
   get lines(): FormArray {
     return this.form.get('lines') as FormArray;
   }
 
   get purchaseSelectOptions(): SearchableSelectOption[] {
-    return this.purchases.map(p => ({
+    const options = this.purchases.map(p => this.toPurchaseSelectOption(p));
+    if (this.selectedPurchase && !options.some(o => o.value === this.selectedPurchase!.purchaseId)) {
+      options.unshift(this.toPurchaseSelectOption(this.selectedPurchase));
+    }
+    return options;
+  }
+
+  get selectedPurchaseLabel(): string | null {
+    const purchaseId = Number(this.form.get('purchaseId')?.value);
+    if (!purchaseId) return null;
+    const purchase = this.purchases.find(p => p.purchaseId === purchaseId) ?? this.selectedPurchase;
+    return purchase ? this.formatPurchaseOptionLabel(purchase) : null;
+  }
+
+  private toPurchaseSelectOption(p: PurchaseOption): SearchableSelectOption {
+    return {
       value: p.purchaseId,
-      label: `${p.purchaseNumber} — ${p.supplierName}`
-    }));
+      label: this.formatPurchaseOptionLabel(p),
+      detail: this.formatPurchaseOptionDetail(p)
+    };
+  }
+
+  private formatPurchaseOptionLabel(p: PurchaseOption): string {
+    const amount = Number(p.grandTotal || 0).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+    const date = p.invoiceDate ? formatAppDate(p.invoiceDate) : '';
+    return date
+      ? `${p.purchaseNumber} — ${p.supplierName} — ${amount} — ${date}`
+      : `${p.purchaseNumber} — ${p.supplierName} — ${amount}`;
+  }
+
+  private formatPurchaseOptionDetail(p: PurchaseOption): string | undefined {
+    const items = (p.itemsSummary || '').trim();
+    if (!items || items === '—') return undefined;
+    return `Items: ${items}`;
   }
 
   get grandTotal(): number {
@@ -154,17 +271,55 @@ export class PurchaseReturnsComponent implements OnInit {
       });
   }
 
-  loadPurchases(): void {
-    this.api.get<PaginatedList<PurchaseOption>>('/purchases', { pageSize: ListPagination.pickerBrowsePageSize }).subscribe({
-      next: res => {
-        this.purchases = (res.data?.items ?? []).map(p => ({
-          purchaseId: p.purchaseId,
-          purchaseNumber: p.purchaseNumber,
-          supplierName: p.supplierName,
-          grandTotal: p.grandTotal
-        }));
-      }
-    });
+  loadPurchases(search = ''): void {
+    const q = search.trim();
+    this.api
+      .get<PaginatedList<PurchaseOption>>('/purchases', {
+        ...(q ? { search: q } : {}),
+        pageSize: q ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize
+      })
+      .subscribe({
+        next: res => {
+          this.purchases = (res.data?.items ?? []).map(p => this.mapPurchaseOption(p));
+        }
+      });
+  }
+
+  onPurchaseSearch(query: string): void {
+    this.purchaseSearch$.next(query.trim());
+  }
+
+  private bindPurchaseSearch(): void {
+    this.purchaseSearch$
+      .pipe(
+        debounceTime(250),
+        distinctUntilChanged(),
+        switchMap(q =>
+          this.api.get<PaginatedList<PurchaseOption>>('/purchases', {
+            ...(q ? { search: q } : {}),
+            pageSize: q ? ListPagination.pickerSearchPageSize : ListPagination.pickerBrowsePageSize
+          })
+        ),
+        takeUntil(this.destroy$)
+      )
+      .subscribe({
+        next: res => {
+          this.purchases = (res.data?.items ?? []).map(p => this.mapPurchaseOption(p));
+        }
+      });
+  }
+
+  private mapPurchaseOption(
+    p: PurchaseOption & { invoiceDate?: string; itemsSummary?: string }
+  ): PurchaseOption {
+    return {
+      purchaseId: p.purchaseId,
+      purchaseNumber: p.purchaseNumber,
+      invoiceDate: p.invoiceDate,
+      supplierName: p.supplierName,
+      grandTotal: p.grandTotal,
+      itemsSummary: p.itemsSummary
+    };
   }
 
   openCreate(): void {
@@ -198,8 +353,10 @@ export class PurchaseReturnsComponent implements OnInit {
     this.showForm = true;
     this.message = '';
     this.errorMessage = '';
+    this.selectedPurchase = null;
     this.form.reset({ purchaseId: null, returnDate: todayIsoDate(), reason: '', taxAmount: 0 });
     this.lines.clear();
+    this.loadPurchases();
   }
 
   cancel(): void {
@@ -209,9 +366,11 @@ export class PurchaseReturnsComponent implements OnInit {
   onPurchaseChange(): void {
     const purchaseId = Number(this.form.get('purchaseId')?.value);
     if (!purchaseId) {
+      this.selectedPurchase = null;
       this.lines.clear();
       return;
     }
+    this.selectedPurchase = this.purchases.find(p => p.purchaseId === purchaseId) ?? this.selectedPurchase;
     this.loadingDetail = true;
     this.api
       .get<{ lines: PurchaseLine[] }>(`/purchases/${purchaseId}`)
@@ -298,8 +457,8 @@ export class PurchaseReturnsComponent implements OnInit {
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
+          this.resetCreateForm();
           this.message = 'Purchase return saved.';
-          this.openList();
         },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });

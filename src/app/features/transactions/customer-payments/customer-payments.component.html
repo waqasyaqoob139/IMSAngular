@@ -156,7 +156,7 @@
             </div>
             <div>
               <label class="form-label small mb-1">Amount</label>
-              <input type="number" class="form-control form-control-sm" [(ngModel)]="correctedAmount" min="0.01" step="0.01" [disabled]="savingCorrection" />
+              <input appMoney type="text" inputmode="decimal" class="form-control form-control-sm" [(ngModel)]="correctedAmount" min="0.01" step="0.01" [disabled]="savingCorrection" />
             </div>
             <button type="button" class="btn btn-outline-primary btn-sm" (click)="saveCorrection()" [disabled]="savingCorrection || !correctedDate || correctedAmount <= 0">
               {{ savingCorrection ? 'Saving...' : 'Save correction' }}
@@ -184,7 +184,7 @@
             <label class="form-label">Customer *</label>
             <app-searchable-select formControlName="customerId" appTxnAutofocus
               [items]="customerSelectOptions" placeholder="Choose customer..."
-              [disabled]="loadingParties" />
+              [serverFilter]="true" (searchChange)="onCustomerSearch($event)" />
             <small class="text-muted" *ngIf="loadingParties">Loading balances...</small>
           </div>
           <div class="col-12" *ngIf="selectedCustomer">

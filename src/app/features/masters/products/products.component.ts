@@ -11,6 +11,8 @@ import { blockSaveIfInvalid } from '../../../core/utils/form-validation';
 import { ListPagination } from '../../../core/utils/list-pagination';
 import { parseProductImportFile, ProductImportRow } from '../../../core/utils/product-import';
 import { PERMISSIONS } from '../../../core/models/permissions';
+import { PageFormKeyboardService } from '../../../core/services/page-form-keyboard.service';
+import { ClientProfileService } from '../../../core/services/client-profile.service';
 
 type QuickAddKind = 'category' | 'brand' | 'unit';
 
@@ -26,6 +28,9 @@ interface Product {
   sellingPrice: number;
   wholesalePrice?: number;
   minimumStock: number;
+  piecesPerBox?: number;
+  piecesPerPack?: number;
+  packsPerBox?: number;
   currentStock: number;
   shortKey?: string | null;
   serialNo?: string | null;
@@ -44,6 +49,9 @@ interface ProductDetail {
   sellingPrice: number;
   wholesalePrice?: number;
   minimumStock: number;
+  piecesPerBox?: number;
+  piecesPerPack?: number;
+  packsPerBox?: number;
   currentStock: number;
   imageUrl?: string;
   description?: string;
@@ -55,6 +63,15 @@ interface ProductDetail {
 interface NamedItem {
   id: number;
   name: string;
+}
+
+interface PackingGridRow {
+  productId: number;
+  productName: string;
+  piecesPerPack: number;
+  packsPerBox: number;
+  originalPieces: number;
+  originalPacks: number;
 }
 
 interface BulkImportResult {
@@ -98,6 +115,15 @@ export class ProductsComponent implements OnInit {
   bulkImporting = false;
   bulkImportResult: BulkImportResult | null = null;
   enableProductBulkUpload = false;
+  packingOpen = false;
+  packingLoading = false;
+  packingSaving = false;
+  packingOnlyUnset = true;
+  packingSearch = '';
+  packingRows: PackingGridRow[] = [];
+  packingShown = 0;
+  packingTotal = 0;
+  packingError = '';
   form;
 
   readonly statusOptions: SearchableSelectOption[] = [
@@ -117,6 +143,18 @@ export class ProductsComponent implements OnInit {
     return mapNamedOptions(this.units);
   }
 
+  get serialLabel(): string {
+    return this.clientProfile.productSerialLabel();
+  }
+
+  get serialColumnLabel(): string {
+    return this.clientProfile.productSerialColumnLabel();
+  }
+
+  get serialFilterLabel(): string {
+    return this.clientProfile.productSerialFilterLabel();
+  }
+
   get bulkSkippedPreview(): string {
     const names = this.bulkImportResult?.skippedNames ?? [];
     if (!names.length) return '';
@@ -130,7 +168,9 @@ export class ProductsComponent implements OnInit {
     private auth: AuthService,
     private lookupsService: LookupsService,
     private cdr: ChangeDetectorRef,
-    private dialogs: UiDialogService
+    private dialogs: UiDialogService,
+    private pageKeyboard: PageFormKeyboardService,
+    private clientProfile: ClientProfileService
   ) {
     this.form = this.fb.group({
       barcode: [''],
@@ -143,6 +183,8 @@ export class ProductsComponent implements OnInit {
       sellingPrice: [0, [Validators.required, Validators.min(0)]],
       wholesalePrice: [null as number | null],
       minimumStock: [0, [Validators.min(0)]],
+      piecesPerPack: [null as number | null, [Validators.required, Validators.min(1)]],
+      packsPerBox: [null as number | null, [Validators.required, Validators.min(1)]],
       shortKey: [''],
       serialNo: [''],
       description: [''],
@@ -150,7 +192,21 @@ export class ProductsComponent implements OnInit {
     });
   }
 
+  get piecesPerBoxHint(): number | null {
+    const pieces = this.wholePackCount(this.form?.get('piecesPerPack')?.value);
+    const packs = this.wholePackCount(this.form?.get('packsPerBox')?.value);
+    if (pieces == null || packs == null) return null;
+    return packs * pieces;
+  }
+
+  private wholePackCount(value: unknown): number | null {
+    if (value == null || value === '') return null;
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) && n >= 1 ? n : null;
+  }
+
   ngOnInit(): void {
+    this.clientProfile.load();
     this.loadAppSettings();
     this.loadLookups();
     this.load();
@@ -412,12 +468,15 @@ export class ProductsComponent implements OnInit {
       sellingPrice: 0,
       wholesalePrice: null,
       minimumStock: 0,
+      piecesPerPack: null,
+      packsPerBox: null,
       shortKey: '',
       serialNo: '',
       description: '',
       status: 1
     });
     this.showForm = true;
+    this.pageKeyboard.focusCurrentPage();
   }
 
   openEdit(product: Product): void {
@@ -440,16 +499,24 @@ export class ProductsComponent implements OnInit {
       sellingPrice: product.sellingPrice,
       wholesalePrice: product.wholesalePrice ?? null,
       minimumStock: product.minimumStock,
+      piecesPerPack: Number(product.piecesPerPack || product.piecesPerBox || 1),
+      packsPerBox: Number(product.packsPerBox || 1),
       shortKey: product.shortKey ?? '',
       serialNo: product.serialNo ?? '',
       status: product.status
     });
     this.api
       .get<ProductDetail>(`/products/${product.productId}`)
-      .pipe(finalize(() => (this.loadingDetail = false)))
+      .pipe(finalize(() => {
+        this.loadingDetail = false;
+        this.pageKeyboard.focusCurrentPage();
+      }))
       .subscribe({
         next: res => {
           const p = res.data!;
+          const piecesPerPack = Number(p.piecesPerPack || 0);
+          const packsPerBox = Number(p.packsPerBox || 0);
+          const piecesPerBox = Math.max(1, Number(p.piecesPerBox || 1));
           this.form.patchValue({
             barcode: p.barcode ?? '',
             sku: p.sku,
@@ -461,6 +528,8 @@ export class ProductsComponent implements OnInit {
             sellingPrice: p.sellingPrice,
             wholesalePrice: p.wholesalePrice ?? null,
             minimumStock: p.minimumStock,
+            piecesPerPack: piecesPerPack > 0 ? piecesPerPack : piecesPerBox,
+            packsPerBox: packsPerBox > 0 ? packsPerBox : 1,
             shortKey: p.shortKey ?? '',
             serialNo: p.serialNo ?? '',
             description: p.description ?? '',
@@ -616,6 +685,10 @@ export class ProductsComponent implements OnInit {
           ? Number(value.wholesalePrice)
           : null,
       minimumStock: Number(value.minimumStock) || 0,
+      piecesPerPack: Math.max(1, Math.floor(Number(value.piecesPerPack) || 1)),
+      packsPerBox: Math.max(1, Math.floor(Number(value.packsPerBox) || 1)),
+      piecesPerBox: Math.max(1, Math.floor(Number(value.piecesPerPack) || 1))
+        * Math.max(1, Math.floor(Number(value.packsPerBox) || 1)),
       shortKey: value.shortKey?.trim() ? value.shortKey.trim().toUpperCase().slice(0, 1) : null,
       serialNo: value.serialNo?.trim() ? value.serialNo.trim().toUpperCase().slice(0, 10) : null,
       imageUrl: null,
@@ -629,13 +702,169 @@ export class ProductsComponent implements OnInit {
 
     req.pipe(finalize(() => (this.saving = false))).subscribe({
       next: () => {
-        this.message = this.editingId ? 'Product updated.' : 'Product created.';
-        this.showForm = false;
-        this.editingId = null;
+        const saved = this.editingId ? 'Product updated.' : 'Product created.';
         this.load();
+        this.openCreate();
+        this.message = saved;
       },
       error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
     });
+  }
+
+  get visiblePackingRows(): PackingGridRow[] {
+    if (!this.packingOnlyUnset) return this.packingRows;
+    return this.packingRows.filter(row => row.originalPieces <= 1 && row.originalPacks <= 1);
+  }
+
+  get packingDirtyCount(): number {
+    return this.packingRows.filter(row => this.isPackingChanged(row)).length;
+  }
+
+  openPacking(): void {
+    this.packingOpen = true;
+    this.packingError = '';
+    this.packingSearch = this.filterProductName.trim();
+    this.packingOnlyUnset = true;
+    this.loadPackingRows();
+  }
+
+  closePacking(): void {
+    if (this.packingSaving) return;
+    this.packingOpen = false;
+    this.packingError = '';
+  }
+
+  searchPacking(): void {
+    if (this.packingDirtyCount > 0) {
+      this.packingError = 'Save or cancel before searching again. Unsaved packing is still in the table.';
+      return;
+    }
+    this.packingError = '';
+    this.loadPackingRows();
+  }
+
+  loadPackingRows(): void {
+    this.packingLoading = true;
+    this.packingError = '';
+    this.api
+      .get<PaginatedList<Product>>('/products', {
+        productName: this.packingSearch.trim() || undefined,
+        pageNumber: 1,
+        pageSize: 200,
+        sortBy: 'ProductName'
+      })
+      .pipe(finalize(() => (this.packingLoading = false)))
+      .subscribe({
+        next: res => {
+          const items = res.data?.items ?? [];
+          this.packingShown = items.length;
+          this.packingTotal = res.data?.totalCount ?? items.length;
+          this.packingRows = items.map(p => {
+            const pieces = Math.max(1, Math.floor(Number(p.piecesPerPack || p.piecesPerBox || 1)));
+            const packs = Math.max(1, Math.floor(Number(p.packsPerBox || 1)));
+            return {
+              productId: p.productId,
+              productName: p.productName,
+              piecesPerPack: pieces,
+              packsPerBox: packs,
+              originalPieces: pieces,
+              originalPacks: packs
+            };
+          });
+        },
+        error: err => {
+          this.packingRows = [];
+          this.packingError = getApiErrorMessage(err, 'Could not load products.');
+        }
+      });
+  }
+
+  isPackingChanged(row: PackingGridRow): boolean {
+    return Math.floor(Number(row.piecesPerPack)) !== row.originalPieces
+      || Math.floor(Number(row.packsPerBox)) !== row.originalPacks;
+  }
+
+  packingPieces(row: PackingGridRow): number | null {
+    const pieces = Math.floor(Number(row.piecesPerPack));
+    const packs = Math.floor(Number(row.packsPerBox));
+    if (!Number.isFinite(pieces) || pieces < 1 || !Number.isFinite(packs) || packs < 1) return null;
+    return pieces * packs;
+  }
+
+  onPackingKey(event: Event, index: number, field: 'pieces' | 'packs'): void {
+    const key = (event as KeyboardEvent).key;
+    const horizontal = key === 'ArrowLeft' || key === 'ArrowRight' || key === 'Enter';
+    const vertical = key === 'ArrowUp' || key === 'ArrowDown';
+    if (!horizontal && !vertical) return;
+    event.preventDefault();
+
+    let nextIndex = index;
+    let nextField = field;
+    if (key === 'ArrowUp') {
+      nextIndex = index - 1;
+    } else if (key === 'ArrowDown') {
+      nextIndex = index + 1;
+    } else if (key === 'ArrowLeft') {
+      if (field === 'packs') {
+        nextField = 'pieces';
+      } else {
+        nextIndex = index - 1;
+        nextField = 'packs';
+      }
+    } else {
+      if (field === 'pieces') {
+        nextField = 'packs';
+      } else {
+        nextIndex = index + 1;
+        nextField = 'pieces';
+      }
+    }
+
+    const next = this.visiblePackingRows[nextIndex];
+    if (!next) return;
+    const input = document.querySelector<HTMLInputElement>(
+      `[data-pack-id="${next.productId}"][data-pack-field="${nextField}"]`
+    );
+    input?.focus();
+    input?.select();
+  }
+
+  savePacking(): void {
+    if (this.packingSaving) return;
+    const changed = this.packingRows.filter(row => this.isPackingChanged(row));
+    if (changed.length === 0) return;
+
+    const invalid = changed.find(row => this.packingPieces(row) == null);
+    if (invalid) {
+      this.packingError = `Enter pieces and packets for ${invalid.productName}. Use 1 when that level does not apply.`;
+      return;
+    }
+
+    this.packingSaving = true;
+    this.packingError = '';
+    this.api
+      .post<number>('/products/packing', {
+        items: changed.map(row => ({
+          productId: row.productId,
+          piecesPerPack: Math.floor(Number(row.piecesPerPack)),
+          packsPerBox: Math.floor(Number(row.packsPerBox))
+        }))
+      })
+      .pipe(finalize(() => (this.packingSaving = false)))
+      .subscribe({
+        next: () => {
+          for (const row of changed) {
+            row.originalPieces = Math.floor(Number(row.piecesPerPack));
+            row.originalPacks = Math.floor(Number(row.packsPerBox));
+            row.piecesPerPack = row.originalPieces;
+            row.packsPerBox = row.originalPacks;
+          }
+          this.message = `Packing updated for ${changed.length} item(s).`;
+          this.packingOpen = false;
+          this.load();
+        },
+        error: err => (this.packingError = getApiErrorMessage(err, 'Could not save packing.'))
+      });
   }
 
   async remove(product: Product): Promise<void> {

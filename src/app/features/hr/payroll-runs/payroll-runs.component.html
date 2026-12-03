@@ -2,104 +2,82 @@
   <app-ui-alert [message]="message" severity="success" (dismissed)="message = ''" />
   <app-ui-alert [message]="errorMessage" severity="danger" (dismissed)="errorMessage = ''" />
 
-  <ng-container *ngIf="!viewId && !showCreate">
+  <ng-container *ngIf="!viewId">
     <div class="page-header">
       <div>
-        <h4>Payroll Runs</h4>
-        <p class="hint-text mb-0">Calculate salaries for a period, finalize, then pay employees</p>
+        <h4>Pay salaries</h4>
+        <p class="hint-text mb-0">Create the month, check each person, tick who to pay, then pay.</p>
       </div>
-      <button class="btn btn-primary" (click)="openCreate()" [disabled]="loading">+ New Payroll</button>
+    </div>
+
+    <div class="form-panel mb-3">
+      <form [formGroup]="headerForm" (ngSubmit)="createOrOpen()">
+        <div class="row g-2 align-items-end">
+          <div class="col-md-3">
+            <label class="form-label">Month</label>
+            <input type="month" class="form-control" formControlName="month" (change)="onCreateMonthChange()" />
+          </div>
+          <div class="col-md-3" *ngIf="partialMonth">
+            <label class="form-label">Pay up to date</label>
+            <app-date-picker formControlName="payThrough"></app-date-picker>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label d-none d-md-block">&nbsp;</label>
+            <button class="btn btn-primary" type="submit" [disabled]="saving || loading">
+              {{ saving ? 'Please wait...' : (monthRun && !partialMonth ? 'Open' : 'Create') }}
+            </button>
+          </div>
+          <div class="col-md-12">
+            <label class="form-check mb-0">
+              <input class="form-check-input" type="checkbox" [(ngModel)]="partialMonth" [ngModelOptions]="{standalone: true}" />
+              <span class="form-check-label">Not the full month</span>
+            </label>
+          </div>
+        </div>
+      </form>
     </div>
 
     <div class="content-panel">
-      <div class="toolbar">
-        <input class="form-control" placeholder="Search run number..." [(ngModel)]="search" (keyup.enter)="onSearch()" />
-        <button class="btn btn-outline-secondary" (click)="onSearch()" [disabled]="loading">Search</button>
-      </div>
-
       <div [appBusy]="loading">
-      <div class="hr-empty" *ngIf="!loading && runs.length === 0">
-        <h6>No payroll runs yet</h6>
-        <p>Create a payroll run for the current month to pay your staff.</p>
-        <button class="btn btn-primary" (click)="openCreate()">+ New Payroll</button>
-      </div>
-
-      <div class="data-table-wrap" *ngIf="runs.length > 0">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Run #</th>
-              <th>Period</th>
-              <th>Paid</th>
-              <th class="hr-money">Total net</th>
-              <th>Status</th>
-              <th>Created By</th>
-              <th class="col-actions">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let run of runs">
-              <td><strong>{{ run.runNumber }}</strong></td>
-              <td>{{ periodLabel(run.periodStart, run.periodEnd) }}</td>
-              <td>{{ run.paidCount }} / {{ run.employeeCount }}</td>
-              <td class="hr-money"><strong>{{ run.totalNet | number:'1.2-2' }}</strong></td>
-              <td>
-                <span class="hr-status" [ngClass]="statusClass(run.status)">{{ run.statusName }}</span>
-              </td>
-              <td>{{ run.createdByUsername || '—' }}</td>
-              <td class="col-actions">
-                <app-action-icon-button class="me-1" icon="view" label="Open payroll run" (activated)="openDetail(run.payrollRunId)" />
-                <app-action-icon-button icon="delete" variant="danger" label="Delete payroll run"
-                  *ngIf="run.status === 1" (activated)="removeRun(run)" />
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <app-list-pagination
-          [pagination]="pagination"
-          [loading]="loading"
-          (pageChange)="onPageChange($event)"
-          (pageSizeChange)="onPageSizeChange($event)">
-        </app-list-pagination>
-      </div>
-      </div>
-    </div>
-  </ng-container>
-
-  <ng-container *ngIf="showCreate">
-    <div class="page-header">
-      <div class="page-header-left">
-        <button type="button" class="btn-back" (click)="cancelCreate()" [disabled]="saving">← Back</button>
-        <h4>New Payroll</h4>
-      </div>
-    </div>
-    <div class="form-panel">
-      <form [formGroup]="headerForm" (ngSubmit)="createRun()">
-        <div class="row g-3">
-          <div class="col-md-4">
-            <label class="form-label">Month *</label>
-            <input type="month" class="form-control" formControlName="month" (change)="onCreateMonthChange()" />
-          </div>
-          <div class="col-md-4">
-            <label class="form-label">Pay through *</label>
-            <app-date-picker formControlName="payThrough"></app-date-picker>
-            <small class="text-muted">Last day included in this payroll</small>
-          </div>
-          <div class="col-md-4">
-            <label class="form-label">Remarks</label>
-            <input class="form-control" formControlName="remarks" placeholder="Optional" />
-          </div>
-          <div class="col-md-12">
-            <div class="hr-period-preview">
-              Period: <strong>{{ createPeriodPreview }}</strong>
-              <span class="d-block mt-1">Monthly salaries are pro-rated. Daily staff are paid rate × days.</span>
-            </div>
-          </div>
+        <div class="hr-empty" *ngIf="!loading && runs.length === 0">
+          <h6>No salaries yet</h6>
+          <p>Choose the month above and click Create.</p>
         </div>
-        <div class="form-actions">
-          <button class="btn btn-success" type="submit" [disabled]="saving">{{ saving ? 'Creating...' : 'Create Payroll' }}</button>
+
+        <div class="data-table-wrap" *ngIf="runs.length > 0">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th>Paid</th>
+                <th class="hr-money">To pay</th>
+                <th>Status</th>
+                <th class="col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let run of runs">
+                <td><strong>{{ monthName(run.periodStart, run.periodEnd) }}</strong></td>
+                <td>{{ run.paidCount }} / {{ run.employeeCount }}</td>
+                <td class="hr-money">{{ run.totalNet | number:'1.0-0' }}</td>
+                <td>{{ friendlyStatus(run.status) }}</td>
+                <td class="col-actions">
+                  <div class="payroll-actions">
+                    <button type="button" class="btn btn-sm btn-primary" (click)="openDetail(run.payrollRunId)">Open</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" *ngIf="run.status === 1" (click)="removeRun(run)">Delete</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <app-list-pagination
+            [pagination]="pagination"
+            [loading]="loading"
+            (pageChange)="onPageChange($event)"
+            (pageSizeChange)="onPageSizeChange($event)">
+          </app-list-pagination>
         </div>
-      </form>
+      </div>
     </div>
   </ng-container>
 
@@ -108,122 +86,120 @@
       <div class="page-header-left">
         <button type="button" class="btn-back" (click)="closeDetail()">← Back</button>
         <div>
-          <h4>{{ detail.runNumber }}</h4>
+          <h4>Pay salaries — {{ monthName(detail.periodStart, detail.periodEnd) }}</h4>
           <p class="hint-text mb-0">
-            {{ periodLabel(detail.periodStart, detail.periodEnd) }}
-            · {{ periodDayCount }} days
-            · <span class="hr-status" [ngClass]="statusClass(detail.status)">{{ detail.statusName }}</span>
+            Change Deduct / Advance if needed, tick staff, then Pay selected. Amounts are kept when you pay.
+            Use Undo on one person, or Undo all paid to reverse the whole month.
           </p>
         </div>
       </div>
-      <div class="page-header-actions">
-        <ng-container *ngIf="isDraft">
-          <button class="btn btn-outline-primary" (click)="saveDraft()" [disabled]="saving">Save</button>
-          <button class="btn btn-success" (click)="finalizeRun()" [disabled]="saving">Finalize</button>
-        </ng-container>
-      </div>
     </div>
 
-    <div class="hr-banner" *ngIf="isDraft">
-      <strong>Draft</strong> — Adjust pay-through date or deductions if needed, then click <strong>Finalize</strong>. Deductions are saved when you finalize.
-    </div>
-
-    <div class="hr-progress" *ngIf="isFinalized && detail.lines.length > 0">
-      <div class="meta">
-        <span>Payment progress</span>
-        <span>{{ paidProgress }}% paid</span>
-      </div>
-      <div class="bar-wrap">
-        <div class="bar-fill" [style.width.%]="paidProgress"></div>
-      </div>
-    </div>
-
-    <div class="hr-pay-bar" *ngIf="isFinalized && unpaidCount > 0">
-      <div class="info">
-        <strong>{{ unpaidCount }} employee(s) unpaid</strong>
-        <span>Total {{ unpaidTotal | number:'1.2-2' }}</span>
-      </div>
-      <div class="actions">
-        <select class="form-select form-select-sm" [(ngModel)]="paymentMethodId">
-          <option [ngValue]="1">Cash</option>
-          <option [ngValue]="3">Bank</option>
-        </select>
-        <button class="btn btn-success btn-sm" (click)="payAll()" [disabled]="payingAll">
-          {{ payingAll ? 'Paying...' : 'Pay All' }}
-        </button>
-      </div>
-    </div>
-
-    <div class="content-panel mb-3" *ngIf="isDraft">
+    <div class="form-panel mb-3" *ngIf="hasEditableLines || paidLinesCount > 0">
       <div class="row g-2 align-items-end">
-        <div class="col-md-4">
-          <label class="form-label">Pay through</label>
-          <app-date-picker [(ngModel)]="detail.periodEnd" [minDate]="detail.periodStart" (ngModelChange)="onPeriodEndChange()"></app-date-picker>
+        <div class="col-auto" *ngIf="hasEditableLines">
+          <label class="form-label">Pay from</label>
+          <select class="form-select pay-method" [(ngModel)]="paymentMethodId">
+            <option [ngValue]="1">Cash</option>
+            <option [ngValue]="3">Bank</option>
+          </select>
         </div>
-        <div class="col-md-8">
-          <p class="text-muted small mb-0">Salaries recalculate for <strong>{{ periodDayCount }} days</strong> when you change this date.</p>
+        <div class="col-auto" *ngIf="hasEditableLines">
+          <label class="form-label d-none d-md-block">&nbsp;</label>
+          <button class="btn btn-success" type="button" (click)="paySelected()" [disabled]="payingAll || saving || selectedPayable.length === 0">
+            <ng-container *ngIf="payingAll">Please wait...</ng-container>
+            <ng-container *ngIf="!payingAll">
+              Pay selected ({{ selectedPayable.length }})
+              <span *ngIf="selectedPayable.length > 0"> — {{ selectedTotal | number:'1.0-0' }}</span>
+            </ng-container>
+          </button>
+        </div>
+        <div class="col-auto" *ngIf="paidLinesCount > 0">
+          <label class="form-label d-none d-md-block">&nbsp;</label>
+          <button class="btn btn-outline-danger" type="button" (click)="undoAllPayments()" [disabled]="payingAll || saving">
+            Undo all paid ({{ paidLinesCount }})
+          </button>
         </div>
       </div>
     </div>
 
     <div class="content-panel">
-      <div class="payroll-summary row g-2 mb-3">
-        <div class="col-md-4"><div class="summary-card"><span>Gross</span><strong>{{ detail.totalGross | number:'1.2-2' }}</strong></div></div>
-        <div class="col-md-4"><div class="summary-card"><span>Deductions</span><strong>{{ detail.totalDeductions | number:'1.2-2' }}</strong></div></div>
-        <div class="col-md-4"><div class="summary-card summary-card--accent"><span>Net payable</span><strong>{{ detail.totalNet | number:'1.2-2' }}</strong></div></div>
-      </div>
-
-      <div class="toolbar mb-2" *ngIf="detail.lines.length > 5">
-        <input class="form-control form-control-sm" style="max-width: 16rem" placeholder="Find employee..." [(ngModel)]="lineSearch" />
+      <div class="toolbar mb-2" *ngIf="detail.lines.length > 8">
+        <input class="form-control" placeholder="Search staff..." [(ngModel)]="lineSearch" />
       </div>
 
       <div class="data-table-wrap">
         <table class="data-table payroll-lines-table">
           <thead>
             <tr>
-              <th>Employee</th>
-              <th>Type</th>
+              <th class="col-check">
+                <input type="checkbox" [checked]="allPayableSelected" [disabled]="visiblePayable.length === 0"
+                  (change)="toggleAllPayable($any($event.target).checked)" title="Select all unpaid" aria-label="Select all unpaid" />
+              </th>
+              <th>Staff</th>
+              <th>Pay type</th>
               <th class="hr-money">Days</th>
-              <th class="hr-money">Gross</th>
-              <th class="hr-money">Deduction</th>
-              <th class="hr-money">Net</th>
-              <th>Status</th>
-              <th class="col-actions">Pay</th>
+              <th class="hr-money">Salary</th>
+              <th class="hr-money">Deduct</th>
+              <th class="hr-money">Advance</th>
+              <th class="hr-money">To pay</th>
+              <th class="col-actions">Status</th>
             </tr>
           </thead>
           <tbody>
-            <tr *ngIf="filteredLines.length === 0" class="empty-row"><td colspan="8">No employees match your search.</td></tr>
-            <tr *ngFor="let line of filteredLines">
+            <tr *ngIf="filteredLines.length === 0" class="empty-row">
+              <td colspan="9">No staff in this month.</td>
+            </tr>
+            <tr *ngFor="let line of filteredLines" [class.is-paid]="line.isPaid">
+              <td class="col-check">
+                <input type="checkbox"
+                  *ngIf="!line.isPaid && (line.netAmount > 0 || line.advanceRecovery > 0)"
+                  [checked]="isChecked(line)"
+                  (change)="toggleLine(line, $any($event.target).checked)"
+                  [attr.aria-label]="'Select ' + line.fullName" />
+                <input type="checkbox"
+                  *ngIf="line.isPaid || (line.netAmount <= 0 && line.advanceRecovery <= 0)"
+                  disabled
+                  [checked]="line.isPaid"
+                  aria-hidden="true" />
+              </td>
               <td>
                 <strong>{{ line.fullName }}</strong>
-                <div class="text-muted small">{{ line.employeeCode }}</div>
               </td>
-              <td>
-                <span class="hr-type-tag" [class.hr-type-tag--daily]="line.salaryTypeId === 2">{{ line.salaryTypeName }}</span>
-              </td>
+              <td>{{ line.salaryTypeId === 2 ? 'Daily' : 'Monthly' }}</td>
               <td class="hr-money">
-                <input *ngIf="isDraft && line.salaryTypeId === 2" type="number" class="form-control form-control-sm days-input"
-                  [(ngModel)]="line.daysWorked" min="0" step="0.5" (ngModelChange)="onDaysChange(line)" />
-                <span *ngIf="!isDraft || line.salaryTypeId !== 2">{{ line.salaryTypeId === 2 ? line.daysWorked : periodDayCount }}</span>
-              </td>
-              <td class="hr-money">{{ line.grossAmount | number:'1.2-2' }}</td>
-              <td class="hr-money">
-                <input *ngIf="isDraft" type="number" class="form-control form-control-sm deduction-input"
-                  [(ngModel)]="line.deductionAmount" min="0" step="0.01" (ngModelChange)="onDeductionChange(line)" />
-                <span *ngIf="!isDraft">{{ line.deductionAmount | number:'1.2-2' }}</span>
-              </td>
-              <td class="hr-money"><strong>{{ line.netAmount | number:'1.2-2' }}</strong></td>
-              <td>
-                <span class="hr-status" [class.hr-status--paid]="line.isPaid" [class.hr-status--unpaid]="!line.isPaid">
-                  {{ line.isPaid ? 'Paid' : 'Unpaid' }}
+                <input *ngIf="canEditLine(line) && line.salaryTypeId === 2"
+                  type="number" class="form-control form-control-sm pay-input"
+                  [(ngModel)]="line.daysWorked" min="0" step="0.5"
+                  (ngModelChange)="onDaysChange(line)" />
+                <span *ngIf="!canEditLine(line) || line.salaryTypeId !== 2">
+                  {{ displayDays(line) }}
                 </span>
               </td>
+              <td class="hr-money">{{ line.grossAmount | number:'1.0-0' }}</td>
+              <td class="hr-money">
+                <input *ngIf="canEditLine(line)" appMoney type="text" inputmode="decimal" class="form-control form-control-sm pay-input"
+                  [(ngModel)]="line.deductionAmount" min="0" step="1" (ngModelChange)="onDeductionChange(line)" />
+                <span *ngIf="!canEditLine(line)">{{ line.deductionAmount | number:'1.0-0' }}</span>
+              </td>
+              <td class="hr-money">
+                <input *ngIf="canEditLine(line) && (line.advanceOutstanding > 0 || line.advanceRecovery > 0)"
+                  appMoney type="text" inputmode="decimal" class="form-control form-control-sm pay-input"
+                  [(ngModel)]="line.advanceRecovery" min="0" step="1" (ngModelChange)="onAdvanceChange(line)" />
+                <span *ngIf="!canEditLine(line) || (line.advanceOutstanding <= 0 && line.advanceRecovery <= 0)">
+                  {{ line.advanceRecovery | number:'1.0-0' }}
+                </span>
+              </td>
+              <td class="hr-money"><strong>{{ line.netAmount | number:'1.0-0' }}</strong></td>
               <td class="col-actions">
-                <app-action-icon-button icon="edit"
-                  *ngIf="isFinalized && !line.isPaid && line.netAmount > 0"
-                  [label]="payingLineId === line.payrollRunLineId ? 'Paying salary' : 'Pay salary'"
-                  [disabled]="payingLineId === line.payrollRunLineId"
-                  (activated)="payLine(line)" />
+                <div class="payroll-actions">
+                  <ng-container *ngIf="line.isPaid">
+                    <span class="status-paid">Paid</span>
+                    <button type="button" class="btn btn-sm btn-outline-danger"
+                      [disabled]="payingAll" (click)="undoPayment(line)">Undo</button>
+                  </ng-container>
+                  <span *ngIf="!line.isPaid" class="status-open">Open</span>
+                </div>
               </td>
             </tr>
           </tbody>

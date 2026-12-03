@@ -1,5 +1,6 @@
-// Installed app: Angular and API are the same origin (http://localhost:8081/api)
+// Installed app: Angular and API are the same origin.
 export const environment = {
   production: true,
-  apiUrl: '/api'
+  useRelativeApi: true,
+  defaultApiPort: 8079
 };

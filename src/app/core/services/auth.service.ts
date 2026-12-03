@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 import { tap } from 'rxjs';
 import { ApiService } from './api.service';
 import { LookupsService } from './lookups.service';
+import { ApiKeepAliveService } from './api-keep-alive.service';
 import { LoginResponse } from '../models/api.models';
 import {
   PermissionCode,
@@ -16,7 +17,7 @@ import {
   hasReportsAccess,
   hasSetupAccess
 } from '../models/permissions';
-import { getDefaultRouteForPermissions } from '../utils/route-access';
+import { POST_LOGIN_ROUTE } from '../utils/route-access';
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -29,12 +30,14 @@ export class AuthService {
   constructor(
     private api: ApiService,
     private router: Router,
-    private lookups: LookupsService
+    private lookups: LookupsService,
+    private keepAlive: ApiKeepAliveService
   ) {
     if (this.isLoggedIn() && !this.currentUser()?.permissions?.length) {
       this.refreshProfile().subscribe();
     }
     if (this.isLoggedIn()) {
+      this.keepAlive.start();
       this.scheduleLookupsPrefetch();
     }
   }
@@ -45,6 +48,7 @@ export class AuthService {
         if (res.success && res.data) {
           this.persistUser(res.data);
           this.lookups.invalidate();
+          this.keepAlive.start();
           this.scheduleLookupsPrefetch();
         }
       })
@@ -59,7 +63,7 @@ export class AuthService {
       role: string;
       isSuperUser: boolean;
       permissions: string[];
-    }>('/auth/profile').pipe(
+    }>('/auth/profile', undefined, { skipGlobalLoading: true }).pipe(
       tap(res => {
         const current = this.currentUser();
         if (res.success && res.data && current) {
@@ -86,6 +90,7 @@ export class AuthService {
     localStorage.removeItem(this.userKey);
     this.currentUser.set(null);
     this.lookups.invalidate();
+    this.keepAlive.stop();
     this.router.navigate(['/login']);
   }
 
@@ -149,7 +154,7 @@ export class AuthService {
   }
 
   getHomeRoute(): string {
-    return getDefaultRouteForPermissions(this.currentUser()?.permissions);
+    return POST_LOGIN_ROUTE;
   }
 
   private persistUser(user: LoginResponse): void {

@@ -2,6 +2,7 @@ import { Component, OnInit } from '@angular/core';
 import { finalize } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ExportPrintService } from '../../../core/services/export-print.service';
+import { whatsAppSendUrl } from '../../../core/services/pdf-share.service';
 import { SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { ReportSummaryCard } from '../../../shared/components/report-summary/report-summary.component';
 import { formatAppDate } from '../../../core/utils/date-format';
@@ -166,17 +167,23 @@ export class CashBankComponent implements OnInit {
         rows: this.buildExportRows()
       });
       this.exportMessage =
-        result === 'shared'
-          ? 'PDF shared.'
-          : result === 'downloaded'
-            ? share
-              ? 'PDF downloaded — open WhatsApp to send it.'
-              : 'PDF downloaded.'
-            : result === 'cancelled'
-              ? 'Share cancelled.'
-              : 'Could not export.';
+        result === 'downloaded'
+          ? share
+            ? 'WhatsApp opened. Attach the downloaded PDF and send.'
+            : 'PDF downloaded.'
+          : 'Could not export.';
     } finally {
       this.exporting = false;
+    }
+  }
+
+  get whatsappShareHref(): string {
+    return whatsAppSendUrl(`${this.reportTitle} PDF`);
+  }
+
+  onSharePdfClick(event: MouseEvent): void {
+    if (this.loading || this.exporting || !this.rows.length) {
+      event.preventDefault();
     }
   }
 }

@@ -1,13 +1,49 @@
 /** Standard display format: 03-07-2026 */
 export const APP_DISPLAY_DATE = 'dd-MM-yyyy';
 
-export function todayIsoDate(): string {
-  const d = new Date();
-  return toIsoDateParts(d);
+const OPEN_BUSINESS_DAY_KEY = 'ims.openBusinessDate';
+
+function calendarTodayIso(): string {
+  return toIsoDateParts(new Date());
 }
 
-/** Business calendar day in Pakistan (UTC+5), matching API dashboard defaults. */
+/** Day the shop screen was opened. Cleared when that window is closed. */
+function captureOpenBusinessDay(): string {
+  try {
+    const existing = sessionStorage.getItem(OPEN_BUSINESS_DAY_KEY);
+    if (existing && /^\d{4}-\d{2}-\d{2}$/.test(existing)) return existing;
+    const today = calendarTodayIso();
+    sessionStorage.setItem(OPEN_BUSINESS_DAY_KEY, today);
+    return today;
+  } catch {
+    return calendarTodayIso();
+  }
+}
+
+let keepBusinessDateUntilRestart = true;
+let openBusinessDay = captureOpenBusinessDay();
+
+/** When on, sale, purchase, stock, and profit stay on the day the app was opened until it is closed. */
+export function setKeepBusinessDateUntilRestart(enabled: boolean): void {
+  keepBusinessDateUntilRestart = enabled;
+  if (enabled) openBusinessDay = captureOpenBusinessDay();
+}
+
+export function todayIsoDate(): string {
+  return keepBusinessDateUntilRestart ? openBusinessDay : calendarTodayIso();
+}
+
+/** Value for HTML &lt;input type="datetime-local"&gt; on the open business day. */
+export function todayDateTimeLocal(): string {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${todayIsoDate()}T${hh}:${mm}`;
+}
+
+/** Business calendar day in Pakistan (UTC+5), or the frozen open day when that setting is on. */
 export function businessTodayIsoDate(): string {
+  if (keepBusinessDateUntilRestart) return openBusinessDay;
   const pk = new Date(Date.now() + 5 * 60 * 60 * 1000);
   return `${pk.getUTCFullYear()}-${String(pk.getUTCMonth() + 1).padStart(2, '0')}-${String(pk.getUTCDate()).padStart(2, '0')}`;
 }
@@ -53,9 +89,18 @@ export function formatAppDateTime(value: string | Date | null | undefined): stri
   return `${formatAppDate(d)} ${h12}:${mins} ${ampm}`;
 }
 
-export function formatAppDateLong(d: Date = new Date()): string {
+export function formatAppDateLong(d?: Date): string {
+  const date = d ?? isoToLocalDate(todayIsoDate()) ?? new Date();
   const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  return `${weekdays[d.getDay()]}, ${formatAppDate(d)}`;
+  return `${weekdays[date.getDay()]}, ${formatAppDate(date)}`;
+}
+
+/** Parse yyyy-MM-dd as a local calendar date (no UTC shift). */
+export function isoToLocalDate(iso: string): Date | null {
+  const match = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 /** Value for HTML &lt;input type="date"&gt; (always yyyy-MM-dd). */

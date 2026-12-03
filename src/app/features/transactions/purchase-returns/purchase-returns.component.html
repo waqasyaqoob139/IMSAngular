@@ -6,7 +6,9 @@
     <div class="content-panel">
       <div class="toolbar">
         <span class="toolbar-title">Purchase Returns</span>
-        <input class="form-control txn-list-search" appTxnAutofocus placeholder="Search..." [(ngModel)]="search" (keyup.enter)="onSearch()" />
+        <input class="form-control txn-list-search" appTxnAutofocus
+          placeholder="Return # / purchase / supplier / item / amount / date"
+          [(ngModel)]="search" (keyup.enter)="onSearch()" />
         <button class="btn btn-outline-secondary btn-sm" (click)="onSearch()" [disabled]="loading">Search</button>
         <div class="toolbar-actions">
           <button class="btn btn-primary btn-sm" (click)="openCreate()">+ New Return</button>
@@ -28,6 +30,8 @@
               <td>{{ r.createdByUsername || '—' }}</td>
               <td class="col-actions">
                 <app-action-icon-button icon="view" label="View purchase return" (activated)="openView(r)" />
+                <app-action-icon-button class="ms-1" icon="delete" variant="danger" label="Delete purchase return"
+                  (activated)="deleteReturn(r)" />
               </td>
             </tr>
           </tbody>
@@ -43,23 +47,111 @@
   </ng-container>
 
   <ng-container *ngIf="viewId">
-    <div class="content-panel">
-      <div class="toolbar">
-        <button type="button" class="txn-list-link" (click)="closeView()">← Back</button>
-        <span class="toolbar-title">Return {{ viewDetail?.['purchaseReturnNumber'] || '...' }}</span>
+    <div class="return-view-header">
+      <button type="button" class="txn-list-link" (click)="closeView()">← Back to returns</button>
+      <div class="return-view-header__actions" *ngIf="viewDetail">
+        <app-action-icon-button icon="delete" variant="danger" label="Delete purchase return"
+          (activated)="deleteReturnFromView()" />
       </div>
-      <div *ngIf="loadingView" class="loading-row">Loading...</div>
-      <div class="section-card invoice-view" *ngIf="!loadingView && viewDetail">
-        <div class="section-card__body">
-          <div class="info-grid">
-            <div class="info-item"><label>Purchase</label><span>{{ viewDetail['purchaseNumber'] }}</span></div>
-            <div class="info-item"><label>Supplier</label><span>{{ viewDetail['supplierName'] }}</span></div>
-            <div class="info-item"><label>Date</label><span>{{ $any(viewDetail['returnDate']) | appDate }}</span></div>
-            <div class="info-item"><label>Total</label><span>{{ $any(viewDetail['grandTotal']) | number:'1.2-2' }}</span></div>
+      <span *ngIf="!viewDetail">Purchase return details</span>
+    </div>
+
+    <div *ngIf="loadingView" class="return-view-loading">
+      <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+      Loading return details...
+    </div>
+
+    <main class="return-detail" *ngIf="!loadingView && viewDetail as detail">
+      <section class="return-hero">
+        <div class="return-hero__identity">
+          <div>
+            <span class="return-hero__eyebrow">Purchase return</span>
+            <h3>{{ detail.purchaseReturnNumber }}</h3>
           </div>
         </div>
-      </div>
-    </div>
+
+        <div class="return-summary-grid">
+          <div class="return-summary-item">
+            <span>Purchase</span>
+            <strong>{{ detail.purchaseNumber }}</strong>
+          </div>
+          <div class="return-summary-item">
+            <span>Supplier</span>
+            <strong>{{ detail.supplierName }}</strong>
+          </div>
+          <div class="return-summary-item">
+            <span>Return date</span>
+            <strong>{{ detail.returnDate | appDate }}</strong>
+          </div>
+          <div class="return-summary-item">
+            <span>Location</span>
+            <strong>{{ detail.locationName }}</strong>
+          </div>
+        </div>
+
+        <div class="return-reason">
+          <span>Return reason</span>
+          <p>{{ detail.reason || 'No reason was entered for this return.' }}</p>
+        </div>
+      </section>
+
+      <section class="return-totals">
+        <div>
+          <span>Returned items</span>
+          <strong>{{ detail.lines.length }}</strong>
+        </div>
+        <div>
+          <span>Subtotal</span>
+          <strong>{{ detail.subTotal | number:'1.2-2' }}</strong>
+        </div>
+        <div>
+          <span>Tax</span>
+          <strong>{{ detail.taxAmount | number:'1.2-2' }}</strong>
+        </div>
+        <div class="return-totals__grand">
+          <span>Total returned</span>
+          <strong>{{ detail.grandTotal | number:'1.2-2' }}</strong>
+        </div>
+      </section>
+
+      <section class="return-items-card">
+        <div class="return-items-card__head">
+          <div>
+            <span>Returned inventory</span>
+            <h5>Items in this return</h5>
+          </div>
+          <span class="return-item-count">{{ detail.lines.length }} {{ detail.lines.length === 1 ? 'item' : 'items' }}</span>
+        </div>
+        <div class="data-table-wrap">
+          <table class="data-table return-lines-table">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th class="text-end">Returned qty</th>
+                <th class="text-end">Unit cost</th>
+                <th class="text-end">Line total</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngIf="detail.lines.length === 0" class="empty-row">
+                <td colspan="4">No returned items found.</td>
+              </tr>
+              <tr *ngFor="let line of detail.lines">
+                <td>
+                  <div class="return-product">
+                    <span>{{ line.productName.charAt(0) }}</span>
+                    <strong>{{ line.productName }}</strong>
+                  </div>
+                </td>
+                <td class="text-end"><span class="return-qty">{{ line.returnQuantity | number:'1.0-4' }}</span></td>
+                <td class="text-end">{{ line.unitCost | number:'1.2-2' }}</td>
+                <td class="text-end return-line-total">{{ line.lineTotal | number:'1.2-2' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
   </ng-container>
 
   <ng-container *ngIf="showForm">
@@ -77,7 +169,10 @@
           <div class="col-md-5">
             <label class="form-label">Purchase *</label>
             <app-searchable-select formControlName="purchaseId" appTxnAutofocus txnFocus="purchase"
-              [items]="purchaseSelectOptions" placeholder="Select purchase..."
+              [items]="purchaseSelectOptions" [serverFilter]="true" [wide]="true"
+              [selectedText]="selectedPurchaseLabel"
+              placeholder="Purchase # / supplier / item / amount / date"
+              (searchChange)="onPurchaseSearch($event)"
               (selectionChange)="onPurchaseChange()"
               (keydown.enter)="onQuickFieldEnter($event, 'purchase')" />
           </div>

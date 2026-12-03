@@ -15,6 +15,13 @@ import { CommonModule } from '@angular/common';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { NavigationStart, Router } from '@angular/router';
 import { filter, Subject, takeUntil } from 'rxjs';
+import {
+  advanceTxnFocusFromSelect,
+  focusNextAfterElement,
+  getPageFocusables
+} from '../../../core/utils/page-form-keyboard';
+import { focusLineField, focusTxnElement } from '../../../core/utils/txn-keyboard';
+import { flexibleTextContains, flexibleTextEquals } from '../../../core/utils/search-text';
 import { SEARCHABLE_CREATE_VALUE, SearchableSelectOption, valuesEqual } from './searchable-select.models';
 
 @Component({
@@ -41,7 +48,11 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
   @Input({ transform: booleanAttribute }) allowCreate = false;
   @Input({ transform: booleanAttribute }) wide = false;
   @Input() pendingText: string | null = null;
+  /** Closed-field text after a value is chosen. Keeps the item name when the option label also has a code. */
+  @Input() selectedText: string | null = null;
   @Input() txnFocus?: string;
+  /** POS sale/purchase: Enter on closed trigger (value set) or after pick → Save / next txn field. */
+  @Input({ transform: booleanAttribute }) txnEnterAdvance = false;
   /**
    * When true, do not filter items locally — parent handles search (e.g. API product search).
    * Without this, typing only searches the already-loaded page of items.
@@ -116,6 +127,8 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
     if (this.value == null || this.value === '') {
       return this.nullLabel ?? this.placeholder;
     }
+    const selected = this.selectedText?.trim();
+    if (selected) return selected;
     const item = this.items.find(i => valuesEqual(i.value, this.value));
     return item?.label ?? String(this.value);
   }
@@ -128,23 +141,22 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
     if (this.serverFilter) {
       return this.items;
     }
-    const q = this.search.trim().toLowerCase();
-    return q ? this.items.filter(i => i.label.toLowerCase().includes(q)) : this.items;
+    const q = this.search.trim();
+    return q ? this.items.filter(i => flexibleTextContains(i.label, q)) : this.items;
   }
 
   get visibleItems(): SearchableSelectOption[] {
     const q = this.search.trim();
-    const qLower = q.toLowerCase();
     const filtered = this.filteredItems;
 
     const nullLabel = this.nullLabel ?? this.placeholder;
-    const includeNull = this.nullable && (!q || nullLabel.toLowerCase().includes(qLower));
+    const includeNull = this.nullable && (!q || flexibleTextContains(nullLabel, q));
 
     const items: SearchableSelectOption[] = includeNull
       ? [{ value: null, label: nullLabel }, ...filtered]
       : [...filtered];
 
-    if (this.allowCreate && q && !this.hasExactItemMatch(q) && filtered.length === 0) {
+    if (this.canOfferCreate(q)) {
       items.unshift({ value: SEARCHABLE_CREATE_VALUE, label: q });
     }
 
@@ -175,11 +187,11 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
     else this.openPanel();
   }
 
-  openPanel(): void {
+  openPanel(initialSearch?: string): void {
     if (this.disabled) return;
     this.open = true;
     this.openChange.emit(true);
-    this.search = this.pendingText?.trim() ?? '';
+    this.search = initialSearch ?? this.pendingText?.trim() ?? '';
     this.highlightedIndex = 0;
     this.searchChange.emit(this.search.trim());
     setTimeout(() => {
@@ -199,16 +211,16 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
       const exact = this.items.find(i => i.label.toLowerCase() === q.toLowerCase());
       if (exact) {
         this.selectExisting(exact);
-        this.finishClose();
+        this.finishClose(false);
         return;
       }
 
-      if (this.allowCreate && this.filteredItems.length === 0) {
+      if (this.canOfferCreate(q)) {
         this.applyPendingCreate(q);
       }
     }
 
-    this.finishClose();
+    this.finishClose(true);
   }
 
   selectItem(item: SearchableSelectOption, event?: MouseEvent): void {
@@ -218,12 +230,14 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
 
     if (item.value === SEARCHABLE_CREATE_VALUE) {
       this.applyPendingCreate(this.search.trim() || item.label);
-      this.finishClose();
+      this.finishClose(false);
+      this.advanceFocusAfterSelect();
       return;
     }
 
     this.selectExisting(item);
-    this.finishClose();
+    this.finishClose(false);
+    this.advanceFocusAfterSelect();
   }
 
   isSelected(item: SearchableSelectOption): boolean {
@@ -248,9 +262,26 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
 
   onTriggerKeydown(event: KeyboardEvent): void {
     if (this.disabled || this.open) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.advanceFromClosedTrigger();
+      return;
+    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === ' ') {
       event.preventDefault();
       this.openPanel();
+      return;
+    }
+    if (
+      event.key.length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      event.key !== 'Enter'
+    ) {
+      event.preventDefault();
+      this.openPanel(event.key);
     }
   }
 
@@ -281,16 +312,16 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
         if (item) this.selectItem(item);
         return;
       }
-      if (this.allowCreate && q && this.filteredItems.length === 0) {
+      if (this.canOfferCreate(q)) {
         this.applyPendingCreate(q);
-        this.finishClose();
+        this.finishClose(false);
       }
       return;
     }
 
     if (event.key === 'Escape') {
       event.preventDefault();
-      this.finishClose();
+      this.finishClose(true);
     }
   }
 
@@ -314,6 +345,55 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
     this.triggerRef?.nativeElement.focus();
   }
 
+  private advanceFromClosedTrigger(): void {
+    const host = this.hostRef.nativeElement;
+    if (this.txnEnterAdvance && this.hasCommittedValue()) {
+      advanceTxnFocusFromSelect(host);
+      return;
+    }
+    const adjProduct = /^adj-(\d+)-product$/.exec(this.txnFocus?.trim() ?? '');
+    if (adjProduct && this.hasCommittedValue()) {
+      focusLineField(Number(adjProduct[1]), 'quantity');
+      return;
+    }
+    const root =
+      (host.closest('.page-shell') as HTMLElement | null) ??
+      (host.closest('main.page-content') as HTMLElement | null) ??
+      (host.closest('.login-page') as HTMLElement | null);
+    if (root) {
+      const focusables = getPageFocusables(root);
+      const idx = focusables.indexOf(host);
+      if (idx >= 0 && idx < focusables.length - 1) {
+        focusNextAfterElement(root, host);
+        return;
+      }
+    }
+    this.focusNextTxnField();
+  }
+
+  /** Header dropdowns inside data-skip-enter-nav are omitted from the normal Enter list. */
+  private focusNextTxnField(): void {
+    const key = this.txnFocus?.trim();
+    if (!key) return;
+    const root =
+      (this.hostRef.nativeElement.closest('.page-shell') as HTMLElement | null) ??
+      (this.hostRef.nativeElement.closest('form') as HTMLElement | null);
+    if (!root) return;
+    const nodes = Array.from(root.querySelectorAll<HTMLElement>('[data-txn-focus]'));
+    const idx = nodes.findIndex(el => el.getAttribute('data-txn-focus') === key);
+    const next = idx >= 0 ? nodes[idx + 1] : undefined;
+    if (next) focusTxnElement(next);
+  }
+
+  private advanceFocusAfterSelect(): void {
+    setTimeout(() => this.advanceFromClosedTrigger(), 0);
+  }
+
+  private hasCommittedValue(): boolean {
+    if (this.hasPendingSelection) return true;
+    return this.value != null && this.value !== '';
+  }
+
   private selectExisting(item: SearchableSelectOption): void {
     if (this.pendingText?.trim()) {
       this.pendingTextChange.emit(null);
@@ -333,12 +413,18 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
     this.selectionChange.emit(null);
   }
 
-  private hasExactItemMatch(query: string): boolean {
-    const q = query.trim().toLowerCase();
-    return !!q && this.items.some(i => i.label.toLowerCase() === q);
+  /** New party/product row. Exact name already in the list is a pick, not a create. */
+  private canOfferCreate(query: string): boolean {
+    const q = query.trim();
+    return this.allowCreate && !!q && !this.hasExactItemMatch(q);
   }
 
-  private finishClose(): void {
+  private hasExactItemMatch(query: string): boolean {
+    const q = query.trim();
+    return !!q && this.items.some(i => flexibleTextEquals(i.label, q));
+  }
+
+  private finishClose(refocusTrigger = true): void {
     const wasOpen = this.open;
     this.open = false;
     this.search = '';
@@ -347,7 +433,9 @@ export class SearchableSelectComponent implements ControlValueAccessor, OnDestro
     this.restorePanelToHost();
     this.onTouched();
     if (wasOpen) this.openChange.emit(false);
-    setTimeout(() => this.triggerRef?.nativeElement.focus(), 0);
+    if (refocusTrigger) {
+      setTimeout(() => this.triggerRef?.nativeElement.focus(), 0);
+    }
   }
 
   private attachScrollListener(): void {

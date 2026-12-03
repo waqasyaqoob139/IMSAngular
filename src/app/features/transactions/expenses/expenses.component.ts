@@ -4,6 +4,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { finalize } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { LookupsService } from '../../../core/services/lookups.service';
+import { UiDialogService } from '../../../core/services/ui-dialog.service';
 import { getApiErrorMessage, PaginatedList } from '../../../core/models/api.models';
 import { mapNamedOptions, SearchableSelectOption } from '../../../shared/components/searchable-select/searchable-select.models';
 import { blockSaveIfInvalid } from '../../../core/utils/form-validation';
@@ -41,6 +42,7 @@ export class ExpensesComponent implements OnInit {
   viewId: number | null = null;
   viewDetail: Record<string, unknown> | null = null;
   loadingView = false;
+  deleting = false;
   search = '';
   pagination = new ListPagination();
   message = '';
@@ -61,7 +63,8 @@ export class ExpensesComponent implements OnInit {
     private fb: FormBuilder,
     private route: ActivatedRoute,
     private router: Router,
-    private lookupsService: LookupsService
+    private lookupsService: LookupsService,
+    private dialogs: UiDialogService
   ) {
     this.form = this.fb.group({
       expenseCategoryId: [null as number | null, Validators.required],
@@ -197,6 +200,45 @@ export class ExpensesComponent implements OnInit {
     this.openList();
   }
 
+  removeFromView(): void {
+    const id = Number(this.viewDetail?.['expenseId'] ?? this.viewId ?? 0);
+    const number = String(this.viewDetail?.['expenseNumber'] ?? '');
+    if (id <= 0) return;
+    void this.remove({
+      expenseId: id,
+      expenseNumber: number,
+      expenseDate: '',
+      categoryName: '',
+      amount: 0,
+      paymentMethodName: ''
+    }, true);
+  }
+
+  async remove(item: ExpenseListItem, fromView = false): Promise<void> {
+    if (this.deleting || item.expenseId <= 0) return;
+    const label = item.expenseNumber ? `expense ${item.expenseNumber}` : 'this expense';
+    if (!(await this.dialogs.confirm(`Delete ${label}? It will leave profit, and the amount goes back to cash or bank.`, {
+      title: 'Delete expense',
+      severity: 'danger',
+      confirmLabel: 'Delete'
+    }))) return;
+
+    this.deleting = true;
+    this.message = '';
+    this.errorMessage = '';
+    this.api
+      .delete(`/expenses/${item.expenseId}`)
+      .pipe(finalize(() => (this.deleting = false)))
+      .subscribe({
+        next: () => {
+          this.message = 'Expense deleted.';
+          if (fromView) this.openList();
+          else this.load();
+        },
+        error: err => (this.errorMessage = getApiErrorMessage(err, 'Delete failed.'))
+      });
+  }
+
   save(): void {
     if (this.saving) return;
 
@@ -222,8 +264,8 @@ export class ExpensesComponent implements OnInit {
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: () => {
+          this.resetCreateForm();
           this.message = 'Expense saved.';
-          this.openList();
         },
         error: err => (this.errorMessage = getApiErrorMessage(err, 'Save failed.'))
       });

@@ -46,9 +46,17 @@ export class UiDialogComponent implements OnDestroy {
     });
   }
 
+  onShellMouseDown(event: MouseEvent, dialog: UiDialogState): void {
+    if (!dialog.dismissible) return;
+    if (event.target === event.currentTarget) {
+      this.dialogs.close(false);
+    }
+  }
+
   @HostListener('document:keydown.escape', ['$event'])
   onEscape(event: Event): void {
     if (!this.currentState) return;
+    if (!this.currentState.dismissible) return;
     event.preventDefault();
     event.stopPropagation();
     this.dialogs.close(false);

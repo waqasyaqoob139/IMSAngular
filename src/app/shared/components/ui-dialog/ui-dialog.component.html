@@ -1,6 +1,6 @@
 <ng-container *ngIf="state$ | async as dialog">
   <div class="ui-dialog-backdrop" aria-hidden="true"></div>
-  <div class="ui-dialog-shell" (mousedown)="$event.target === $event.currentTarget && dialogs.close(false)">
+  <div class="ui-dialog-shell" (mousedown)="onShellMouseDown($event, dialog)">
     <section
       class="ui-dialog"
       [ngClass]="'ui-dialog--' + dialog.severity"

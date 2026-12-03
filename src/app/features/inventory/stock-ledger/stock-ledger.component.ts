@@ -1,7 +1,8 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
-import { Subject, debounceTime, distinctUntilChanged, finalize, switchMap, takeUntil } from 'rxjs';
+import { Subject, debounceTime, distinctUntilChanged, finalize, firstValueFrom, switchMap, takeUntil } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ExportPrintService } from '../../../core/services/export-print.service';
+import { whatsAppSendUrl } from '../../../core/services/pdf-share.service';
 import { LookupsService } from '../../../core/services/lookups.service';
 import { PaginatedList } from '../../../core/models/api.models';
 import { ListPagination, QueryParams } from '../../../core/utils/list-pagination';
@@ -127,14 +128,8 @@ export class StockLedgerComponent implements OnInit, OnDestroy {
 
   load(): void {
     this.loading = true;
-    const filters: QueryParams = {};
-    if (this.productId) filters['productId'] = this.productId;
-    if (this.locationId) filters['locationId'] = this.locationId;
-    if (this.fromDate) filters['fromDate'] = this.fromDate;
-    if (this.toDate) filters['toDate'] = this.toDate;
-
     this.api
-      .get<PaginatedList<LedgerRow>>('/inventory/ledger', this.pagination.queryParams(filters))
+      .get<PaginatedList<LedgerRow>>('/inventory/ledger', this.pagination.queryParams(this.ledgerFilters()))
       .pipe(finalize(() => (this.loading = false)))
       .subscribe({
         next: res => {
@@ -142,6 +137,31 @@ export class StockLedgerComponent implements OnInit, OnDestroy {
           this.pagination.applyResponse(res.data);
         }
       });
+  }
+
+  private ledgerFilters(): QueryParams {
+    const filters: QueryParams = {};
+    if (this.productId) filters['productId'] = this.productId;
+    if (this.locationId) filters['locationId'] = this.locationId;
+    if (this.fromDate) filters['fromDate'] = this.fromDate;
+    if (this.toDate) filters['toDate'] = this.toDate;
+    return filters;
+  }
+
+  /** Every movement matching the current filters, without changing the page on screen. */
+  private async allLedgerRows(): Promise<LedgerRow[]> {
+    const total = this.pagination.totalCount;
+    if (total > 0 && this.rows.length >= total) return this.rows;
+    if (total <= 0) return this.rows;
+
+    const res = await firstValueFrom(
+      this.api.get<PaginatedList<LedgerRow>>('/inventory/ledger', {
+        ...this.ledgerFilters(),
+        pageNumber: 1,
+        pageSize: total
+      })
+    );
+    return res.data?.items ?? [];
   }
 
   private exportColumns() {
@@ -159,8 +179,8 @@ export class StockLedgerComponent implements OnInit, OnDestroy {
     ];
   }
 
-  private buildExportRows(): Array<Array<string | number>> {
-    return this.rows.map(r => [
+  private buildExportRows(rows: LedgerRow[] = this.rows): Array<Array<string | number>> {
+    return rows.map(r => [
       formatAppDateTime(r.movementDate),
       r.productName || '—',
       r.locationName || '—',
@@ -174,32 +194,58 @@ export class StockLedgerComponent implements OnInit, OnDestroy {
     ]);
   }
 
-  exportExcel(): void {
-    if (!this.rows.length) {
-      this.exportMessage = 'No rows to export.';
+  async exportExcel(): Promise<void> {
+    if (this.exporting || !this.rows.length) {
+      this.exportMessage = this.rows.length ? '' : 'No rows to export.';
       return;
     }
-    this.exportPrint.exportReportExcel({
-      title: 'Stock Ledger',
-      filename: 'Stock-Ledger.xlsx',
-      columns: this.exportColumns().map(c => c.header),
-      rows: this.buildExportRows(),
-      filters: this.filterChips
-    });
-    this.exportMessage = 'Excel downloaded.';
+    this.exporting = true;
+    this.exportMessage = '';
+    try {
+      const rows = await this.allLedgerRows();
+      if (!rows.length) {
+        this.exportMessage = 'No rows to export.';
+        return;
+      }
+      this.exportPrint.exportReportExcel({
+        title: 'Stock Ledger',
+        filename: 'Stock-Ledger.xlsx',
+        columns: this.exportColumns().map(c => c.header),
+        rows: this.buildExportRows(rows),
+        filters: this.filterChips
+      });
+      this.exportMessage = 'Excel downloaded.';
+    } catch {
+      this.exportMessage = 'Could not export.';
+    } finally {
+      this.exporting = false;
+    }
   }
 
-  printReport(): void {
-    if (!this.rows.length) {
-      this.exportMessage = 'No rows to print.';
+  async printReport(): Promise<void> {
+    if (this.exporting || !this.rows.length) {
+      this.exportMessage = this.rows.length ? '' : 'No rows to print.';
       return;
     }
-    this.exportPrint.printReport({
-      title: 'Stock Ledger',
-      columns: this.exportColumns(),
-      rows: this.buildExportRows(),
-      filters: this.filterChips
-    });
+    this.exporting = true;
+    this.exportMessage = '';
+    try {
+      const rows = await this.allLedgerRows();
+      if (!rows.length) {
+        this.exportMessage = 'No rows to print.';
+        return;
+      }
+      this.exportPrint.printReport({
+        title: 'Stock Ledger',
+        columns: this.exportColumns(),
+        rows: this.buildExportRows(rows),
+        filters: this.filterChips
+      });
+    } catch {
+      this.exportMessage = 'Could not print.';
+    } finally {
+      this.exporting = false;
+    }
   }
 
   async exportPdf(share = false): Promise<void> {
@@ -210,28 +256,41 @@ export class StockLedgerComponent implements OnInit, OnDestroy {
     this.exporting = true;
     this.exportMessage = '';
     try {
+      const rows = await this.allLedgerRows();
+      if (!rows.length) {
+        this.exportMessage = 'No rows to export.';
+        return;
+      }
       const result = await this.exportPrint.exportReportPdf({
         title: 'Stock Ledger',
         subtitle: this.filterChips.join(' · '),
         filename: 'Stock-Ledger.pdf',
         share,
         filters: this.filterChips,
-        totalRecords: this.rows.length,
+        totalRecords: rows.length,
         columns: this.exportColumns(),
-        rows: this.buildExportRows()
+        rows: this.buildExportRows(rows)
       });
       this.exportMessage =
-        result === 'shared'
-          ? 'PDF shared.'
-          : result === 'downloaded'
-            ? share
-              ? 'PDF downloaded — open WhatsApp to send it.'
-              : 'PDF downloaded.'
-            : result === 'cancelled'
-              ? 'Share cancelled.'
-              : 'Could not export.';
+        result === 'downloaded'
+          ? share
+            ? 'WhatsApp opened. Attach the downloaded PDF and send.'
+            : 'PDF downloaded.'
+          : 'Could not export.';
+    } catch {
+      this.exportMessage = 'Could not export.';
     } finally {
       this.exporting = false;
+    }
+  }
+
+  get whatsappShareHref(): string {
+    return whatsAppSendUrl('Stock Ledger PDF');
+  }
+
+  onSharePdfClick(event: MouseEvent): void {
+    if (this.loading || this.exporting || !this.rows.length) {
+      event.preventDefault();
     }
   }
 

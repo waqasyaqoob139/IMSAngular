@@ -9,6 +9,7 @@
   <div class="settings-tabs" *ngIf="!loading">
     <button type="button" class="settings-tab" [class.active]="activeTab === 'company'" (click)="setTab('company')">Company</button>
     <button type="button" class="settings-tab" [class.active]="activeTab === 'sale'" (click)="setTab('sale')">Sale page</button>
+    <button type="button" class="settings-tab" [class.active]="activeTab === 'purchase'" (click)="setTab('purchase')">Purchase page</button>
     <button type="button" class="settings-tab" [class.active]="activeTab === 'receipt'" (click)="setTab('receipt')">Receipt</button>
     <button type="button" class="settings-tab" [class.active]="activeTab === 'preferences'" (click)="setTab('preferences')">Preferences</button>
     <button type="button" class="settings-tab" [class.active]="activeTab === 'backup'" (click)="setTab('backup')">Backup</button>
@@ -65,6 +66,33 @@
             <div class="col-md-12" *ngIf="costingMethodLocked">
               <small class="text-warning">Costing locked after save.</small>
             </div>
+            <div class="col-md-12">
+              <label class="form-label">Company logo</label>
+              <div class="company-logo-upload">
+                <div class="company-logo-upload__preview">
+                  <img *ngIf="logoPreviewUrl" [src]="logoPreviewUrl" alt="Company logo" />
+                  <span *ngIf="!logoPreviewUrl">No logo</span>
+                </div>
+                <div class="company-logo-upload__actions">
+                  <input
+                    #logoInput
+                    type="file"
+                    class="form-control form-control-sm"
+                    accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                    [disabled]="saving || uploadingLogo"
+                    (change)="onLogoSelected($event, logoInput)" />
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    *ngIf="logoPreviewUrl"
+                    [disabled]="saving || uploadingLogo"
+                    (click)="removeLogo(logoInput)">
+                    Remove
+                  </button>
+                  <small class="text-muted">JPG or PNG, max 2 MB. Shows on digital invoices and the top bar.</small>
+                </div>
+              </div>
+            </div>
             <div class="col-md-12 d-flex justify-content-end">
               <button class="btn btn-success btn-sm" type="submit" [disabled]="saving">
                 {{ saving ? 'Saving...' : 'Save Company' }}
@@ -75,26 +103,135 @@
       </div>
     </div>
 
-    <!-- Sale page -->
-    <div class="settings-card" *ngIf="activeTab === 'sale'" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveAppSettings()">
-      <div class="settings-card__head">Sale page</div>
-      <div class="settings-card__body">
-        <p class="text-muted small mb-2">These options apply only to this shop’s database. Turn on <strong>Sale book layout</strong> for Amount due / Received / Change (no Cash–Credit–Partial radios) and the toolbar under the form. Turn on <strong>Show discount &amp; tax section</strong> for invoice discount and tax fields. Set <strong>Show save popup</strong> to <strong>Yes</strong> to choose Sale, Sale &amp; Print, or Sale &amp; Digital when saving. Set it to <strong>No</strong> to save and print the receipt immediately with no popup.</p>
-        <div class="row g-2">
-          <div class="col-md-4" *ngFor="let s of saleSettings">
-            <label class="form-label">{{ settingLabel(s.settingKey) }}</label>
-            <ng-container *ngIf="isSaleDocumentLabelSetting(s.settingKey)">
+    <!-- Sale page (dedicated layout) -->
+    <div class="sale-settings" *ngIf="activeTab === 'sale'" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveAppSettings()">
+      <header class="sale-settings__intro">
+        <h5 class="sale-settings__title">Sale page settings</h5>
+        <p class="sale-settings__lead">These options apply only to this shop. Client A can leave discounts and cost display off.</p>
+      </header>
+
+      <section class="settings-card">
+        <div class="settings-card__head">Layout &amp; labels</div>
+        <div class="settings-card__body">
+          <div class="sale-settings__grid">
+            <div class="sale-settings__field" *ngIf="saleSetting('SaleDocumentLabel') as s">
+              <label class="form-label">Document word</label>
               <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="saleDocumentLabelOptions" />
-            </ng-container>
-            <ng-container *ngIf="isBooleanSetting(s.settingKey)">
+              <small class="sale-settings__hint">Shown as Invoice or Bill on the sale screen.</small>
+            </div>
+            <div class="sale-settings__field" *ngIf="saleSetting('SaleShowBottomButtons') as s">
+              <label class="form-label">Sale book layout</label>
               <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
-            </ng-container>
+              <small class="sale-settings__hint">Amount due / Received / Change, and the toolbar under the form.</small>
+            </div>
+            <div class="sale-settings__field" *ngIf="saleSetting('SaleShowCustomerBalance') as s">
+              <label class="form-label">Customer previous balance</label>
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+              <small class="sale-settings__hint">Show outstanding balance next to the customer.</small>
+            </div>
           </div>
         </div>
-        <div class="settings-card__actions">
-          <button class="btn btn-success btn-sm" type="button" (click)="saveAppSettings()" [disabled]="saving">Save sale options</button>
+      </section>
+
+      <section class="settings-card">
+        <div class="settings-card__head">Discounts</div>
+        <div class="settings-card__body">
+          <div class="sale-settings__grid">
+            <div class="sale-settings__field" *ngIf="saleSetting('SaleShowDiscountTax') as s">
+              <label class="form-label">Invoice discount &amp; tax</label>
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+              <small class="sale-settings__hint">Whole-bill discount and tax fields (not per line).</small>
+            </div>
+            <div class="sale-settings__field" *ngIf="saleSetting('SaleShowLineDiscount') as s">
+              <label class="form-label">Line item discount (Disc column)</label>
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+              <small class="sale-settings__hint">Adds a Disc column on each sale line.</small>
+            </div>
+          </div>
+
+          <div class="sale-settings__mode" *ngIf="lineDiscountEnabled">
+            <p class="sale-settings__mode-label">Line discount mode (whole shop)</p>
+            <div class="receipt-pick">
+              <button type="button" class="receipt-pick__card"
+                [class.receipt-pick__card--active]="selectedLineDiscountMode === 'amount'"
+                (click)="selectLineDiscountMode('amount')">
+                <span class="receipt-pick__label">Fixed (Rs)</span>
+                <span class="text-muted small">Type rupees off that line, e.g. 20.</span>
+              </button>
+              <button type="button" class="receipt-pick__card"
+                [class.receipt-pick__card--active]="selectedLineDiscountMode === 'percent'"
+                (click)="selectLineDiscountMode('percent')">
+                <span class="receipt-pick__label">Percent (%)</span>
+                <span class="text-muted small">Type percent of qty × price, e.g. 5.</span>
+              </button>
+            </div>
+            <small class="sale-settings__hint">Saved as rupees so profit, reports, and the bill stay correct.</small>
+          </div>
         </div>
-      </div>
+      </section>
+
+      <section class="settings-card">
+        <div class="settings-card__head">Line display</div>
+        <div class="settings-card__body">
+          <div class="sale-settings__grid">
+            <div class="sale-settings__field" *ngIf="saleSetting('SaleShowLineCost') as s">
+              <label class="form-label">Show purchase / cost on line</label>
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+              <small class="sale-settings__hint">Staff only — never printed on the customer bill.</small>
+            </div>
+            <div class="sale-settings__field" *ngIf="saleSetting('SaleShowProfit') as s">
+              <label class="form-label">Show profit</label>
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+              <small class="sale-settings__hint">Profit columns on sale list and reports.</small>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-card">
+        <div class="settings-card__head">Save behavior</div>
+        <div class="settings-card__body">
+          <div class="sale-settings__grid">
+            <div class="sale-settings__field" *ngIf="saleSetting('SaleShowSaveConfirm') as s">
+              <label class="form-label">Show save popup</label>
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+              <small class="sale-settings__hint">Yes = choose Sale / Sale &amp; Print / Sale &amp; Digital. No = save and print immediately.</small>
+            </div>
+          </div>
+          <div class="settings-card__actions">
+            <button class="btn btn-success btn-sm" type="button" (click)="saveAppSettings()" [disabled]="saving">Save sale options</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Purchase page -->
+    <div class="sale-settings" *ngIf="activeTab === 'purchase'" appSaveShortcut saveShortcutFocusOnly [saveShortcutActive]="!saving" (saveShortcut)="saveAppSettings()">
+      <header class="sale-settings__intro">
+        <h5 class="sale-settings__title">Purchase page settings</h5>
+        <p class="sale-settings__lead">For piece / packet / box packing (pharmacy or general retail). Off for the simple client. Buy by box, set packets in a box and pieces in a packet, and retail per box. Sale uses each lot’s retail (e.g. old stock 700, new stock 730), Piece / Packet / Box, and bill profit.</p>
+      </header>
+
+      <section class="settings-card">
+        <div class="settings-card__head">Line columns</div>
+        <div class="settings-card__body">
+          <div class="sale-settings__grid">
+            <div class="sale-settings__field" *ngIf="purchaseSetting('PurchaseShowTpExtraDiscount') as s">
+              <label class="form-label">Packet, Piece &amp; Retail</label>
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+              <small class="sale-settings__hint">
+                Turn <strong>on</strong> for multi-level packing (pharmacy or general items). Leave <strong>off</strong> for the simple client.
+                Purchase: Cost + Packet (packets in one box) + Piece (pieces in one packet) + Retail per box.
+                Sale: Piece / Packet / Box, bill profit, and each purchase lot sells at <strong>its own Retail</strong>
+                (the price printed on the packet). Oldest stock first — so a 700 lot and a 730 lot never share one shelf price.
+              </small>
+            </div>
+          </div>
+          <div class="settings-card__actions">
+            <button class="btn btn-success btn-sm" type="button" (click)="saveAppSettings()" [disabled]="saving">Save purchase options</button>
+          </div>
+        </div>
+      </section>
     </div>
 
     <!-- Receipt -->
@@ -151,39 +288,71 @@
         </div>
 
         <p class="text-muted small mt-2 mb-2">
-          Run the API on this Windows PC. Choose the exact printer name — receipts print directly with no browser dialog.
+          Printers must be installed (or shared) on the <strong>server/API PC</strong>.
+          Print order: <strong>This computer</strong> → <strong>My printer</strong> → <strong>Shop default</strong>.
         </p>
+
+        <div class="row g-2 mb-2">
+          <div class="col-md-6">
+            <label class="form-label">This computer's printer</label>
+            <select class="form-select form-select-sm" [(ngModel)]="workstationPrinterName">
+              <option value="">— Use my printer / shop default —</option>
+              <option *ngFor="let p of installedPrinters" [value]="p">{{ p }}</option>
+              <option
+                *ngIf="workstationPrinterName && !isPrinterInstalled(workstationPrinterName)"
+                [value]="workstationPrinterName">
+                {{ workstationPrinterName }} (not found — pick another)
+              </option>
+            </select>
+            <div class="form-text">Saved on this PC only. Best for multi-counter shops.</div>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">My printer (this login)</label>
+            <select class="form-select form-select-sm" [(ngModel)]="myPrinterName">
+              <option value="">— Use shop default —</option>
+              <option *ngFor="let p of installedPrinters" [value]="p">{{ p }}</option>
+              <option
+                *ngIf="myPrinterName && !isPrinterInstalled(myPrinterName)"
+                [value]="myPrinterName">
+                {{ myPrinterName }} (not found — pick another)
+              </option>
+            </select>
+            <div class="form-text">Follows your user login on any PC.</div>
+          </div>
+          <div class="col-md-6" *ngIf="shopDefaultPrinterSetting as shopPrinter">
+            <label class="form-label">{{ settingLabel(shopPrinter.settingKey) }}</label>
+            <select class="form-select form-select-sm" [(ngModel)]="shopPrinter.settingValue">
+              <option value="">— Select printer —</option>
+              <option *ngFor="let p of installedPrinters" [value]="p">{{ p }}</option>
+              <option
+                *ngIf="shopPrinter.settingValue && !isPrinterInstalled(shopPrinter.settingValue)"
+                [value]="shopPrinter.settingValue">
+                {{ shopPrinter.settingValue }} (not found — pick another)
+              </option>
+            </select>
+            <div class="form-text">Used when This computer and My printer are empty.</div>
+            <div class="form-text text-danger" *ngIf="shopPrinter.settingValue && !isPrinterInstalled(shopPrinter.settingValue)">
+              This printer name is missing on the API PC (deleted/renamed). Refresh and pick from the list.
+            </div>
+          </div>
+        </div>
+
+        <div class="form-text text-warning mb-2" *ngIf="!installedPrinters.length && !loadingPrinters">
+          No printers visible to the API. Install/share printers on the server PC, or run the API as the logged-in Windows user (not SYSTEM).
+        </div>
+
         <div class="row g-2">
-          <div class="col-md-6" *ngFor="let s of printSettings">
+          <div class="col-md-6" *ngFor="let s of otherPrintSettings">
             <label class="form-label">{{ settingLabel(s.settingKey) }}</label>
-            <ng-container *ngIf="isPrinterNameSetting(s.settingKey); else printField">
-              <select class="form-select form-select-sm" [(ngModel)]="s.settingValue">
-                <option value="">— Select printer —</option>
-                <option *ngFor="let p of installedPrinters" [value]="p">{{ p }}</option>
-                <option
-                  *ngIf="s.settingValue && !isPrinterInstalled(s.settingValue)"
-                  [value]="s.settingValue">
-                  {{ s.settingValue }} (not found — pick another)
-                </option>
-              </select>
-              <div class="form-text text-danger" *ngIf="s.settingValue && !isPrinterInstalled(s.settingValue)">
-                This printer name is missing on the API PC (deleted/renamed). Refresh and pick from the list.
-              </div>
-              <div class="form-text text-warning" *ngIf="!installedPrinters.length && !loadingPrinters">
-                No printers visible to the API. Install the driver on the server PC, or run the API as the logged-in Windows user (not SYSTEM).
-              </div>
+            <ng-container *ngIf="isPaperWidthSetting(s.settingKey); else printBoolOrText">
+              <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="paperWidthOptions()" />
             </ng-container>
-            <ng-template #printField>
-              <ng-container *ngIf="isPaperWidthSetting(s.settingKey); else printBoolOrText">
-                <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="paperWidthOptions()" />
+            <ng-template #printBoolOrText>
+              <ng-container *ngIf="isBooleanSetting(s.settingKey); else printText">
+                <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
               </ng-container>
-              <ng-template #printBoolOrText>
-                <ng-container *ngIf="isBooleanSetting(s.settingKey); else printText">
-                  <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
-                </ng-container>
-                <ng-template #printText>
-                  <input class="form-control form-control-sm" [(ngModel)]="s.settingValue" />
-                </ng-template>
+              <ng-template #printText>
+                <input class="form-control form-control-sm" [(ngModel)]="s.settingValue" />
               </ng-template>
             </ng-template>
           </div>
@@ -211,8 +380,34 @@
             [class.receipt-pick__card--active]="selectedDashboardLayout === 'full'"
             (click)="selectDashboardLayout('full')">
             <span class="receipt-pick__label">Detailed home</span>
-            <span class="text-muted small">Original overview: date picker, quick actions, inventory alerts, latest bills, best sellers.</span>
+            <span class="text-muted small">Original overview: date picker, quick actions, inventory alerts, latest bills, top dues.</span>
           </button>
+          <button type="button" class="receipt-pick__card"
+            [class.receipt-pick__card--active]="selectedDashboardLayout === 'actions'"
+            (click)="selectDashboardLayout('actions')">
+            <span class="receipt-pick__label">Shop home</span>
+            <span class="text-muted small">Same easy home, with Purchase, Sale, Demand, Backup, and Salary buttons on top.</span>
+          </button>
+        </div>
+        <p class="text-muted small mb-2 mt-3">Form control size for this install. Client A stays on Compact.</p>
+        <div class="receipt-pick mb-3">
+          <button type="button" class="receipt-pick__card"
+            [class.receipt-pick__card--active]="selectedUiDensity === 'compact'"
+            (click)="selectUiDensity('compact')">
+            <span class="receipt-pick__label">Compact</span>
+            <span class="text-muted small">Default field and button sizes (Client A).</span>
+          </button>
+          <button type="button" class="receipt-pick__card"
+            [class.receipt-pick__card--active]="selectedUiDensity === 'comfortable'"
+            (click)="selectUiDensity('comfortable')">
+            <span class="receipt-pick__label">Comfortable</span>
+            <span class="text-muted small">Larger inputs and buttons across the app (Client B).</span>
+          </button>
+        </div>
+        <div class="col-md-6 mb-3" *ngIf="saleSetting('KeepBusinessDateUntilRestart') as s">
+          <label class="form-label">Keep today's date until the app is closed</label>
+          <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
+          <small class="text-muted">On: sales, purchases, stock, and profit stay on the day you opened the app, even after 12:00 AM, until you close it and open it again.</small>
         </div>
         <div class="row g-2">
           <div class="col-md-6" *ngFor="let s of otherSettings">
@@ -221,8 +416,13 @@
               <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="yesNoOptions" />
             </ng-container>
             <ng-template #searchModeOrText>
-              <ng-container *ngIf="isProductSearchModeSetting(s.settingKey); else textSetting">
+              <ng-container *ngIf="isProductSearchModeSetting(s.settingKey); else serialLabelOrText">
                 <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="productSearchModeOptions" />
+              </ng-container>
+            </ng-template>
+            <ng-template #serialLabelOrText>
+              <ng-container *ngIf="isProductSerialLabelSetting(s.settingKey); else textSetting">
+                <app-searchable-select [(ngModel)]="s.settingValue" [small]="true" [items]="productSerialLabelOptions" />
               </ng-container>
             </ng-template>
             <ng-template #textSetting>
@@ -249,16 +449,17 @@
     <div class="settings-card" *ngIf="activeTab === 'backup'">
       <div class="settings-card__head">Portable database backup</div>
       <div class="settings-card__body" *ngIf="backupPathSetting as backup">
-        <label class="form-label">SQL script file path</label>
+        <label class="form-label">SQL Server backup file path (.bak)</label>
         <input
           class="form-control form-control-sm mb-2"
           [(ngModel)]="backup.settingValue"
-          placeholder="D:\InvDB.sql" />
+          placeholder="F:\InvDB.bak" />
         <p class="text-muted small mb-2">
-          Exports the complete schema and data as a portable SQL script for SQL Server 2012 or later.
-          Existing files at this path are overwritten. Run it when users are not entering transactions.
+          Creates a native SQL Server <code>.bak</code> file.
+          Existing file at this path is overwritten. Restore in SSMS with Restore Database.
+          SQL Server service account must be able to write to this folder.
         </p>
-        <div class="settings-card__actions">
+        <div class="settings-card__actions mb-3">
           <button class="btn btn-outline-secondary btn-sm" type="button" (click)="saveBackupPath()" [disabled]="saving">
             Save path
           </button>
@@ -267,9 +468,42 @@
             type="button"
             (click)="createDatabaseBackup()"
             [disabled]="backingUpDatabase">
-            {{ backingUpDatabase ? 'Exporting...' : 'Export SQL backup' }}
+            {{ backingUpDatabase ? 'Creating backup...' : 'Create .bak backup' }}
           </button>
         </div>
+
+        <div class="form-check mb-2" *ngIf="backupReminderEnabledSetting">
+          <input
+            class="form-check-input"
+            type="checkbox"
+            id="backupReminderEnabled"
+            [(ngModel)]="backupReminderEnabled" />
+          <label class="form-check-label" for="backupReminderEnabled">
+            Enable daily backup reminder
+          </label>
+        </div>
+
+        <ng-container *ngIf="backupReminderEnabled && backupReminderTimeSetting as reminder">
+          <label class="form-label">Daily backup reminder time</label>
+          <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+            <input
+              class="form-control form-control-sm"
+              style="max-width: 9rem"
+              type="time"
+              [(ngModel)]="reminder.settingValue" />
+          </div>
+          <p class="text-muted small mb-2">
+            At this time (PC clock), a popup asks to create backup. The app must stay open and you must click OK.
+          </p>
+        </ng-container>
+
+        <button
+          class="btn btn-outline-secondary btn-sm"
+          type="button"
+          (click)="saveBackupReminderSettings()"
+          [disabled]="saving || !backupReminderEnabledSetting">
+          Save reminder settings
+        </button>
       </div>
     </div>
 

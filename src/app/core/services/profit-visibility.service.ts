@@ -7,8 +7,15 @@ export class ProfitVisibilityService {
   private static readonly STORAGE_KEY = 'ims.profitVisible';
 
   private readonly visibleSubject = new BehaviorSubject<boolean>(
-    localStorage.getItem(ProfitVisibilityService.STORAGE_KEY) === 'true'
+    ProfitVisibilityService.readVisible()
   );
+
+  /** Visible by default; user can hide with the eye toggle (stored in localStorage). */
+  private static readVisible(): boolean {
+    const raw = localStorage.getItem(ProfitVisibilityService.STORAGE_KEY);
+    if (raw === null) return true;
+    return raw === 'true';
+  }
 
   readonly visible$ = this.visibleSubject.asObservable();
 

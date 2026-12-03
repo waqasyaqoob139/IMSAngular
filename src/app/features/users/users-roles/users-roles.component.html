@@ -123,6 +123,45 @@
           </div>
         </div>
 
+        <div class="ur-form-section" *ngIf="!editingSuperUserSelf">
+          <h6 class="ur-form-section__title">Page access</h6>
+          <p class="ur-form-section__hint">
+            Checked pages are what this user can open. Role pages start checked; add or remove any page for this user only.
+            Changing the role resets the list to that role. The user must log in again after changes.
+          </p>
+
+          <div class="ur-matrix" *ngFor="let group of permissionGroups; trackBy: trackPermissionGroup">
+            <div class="ur-matrix__head">
+              <div class="ur-matrix__head-text">
+                <span class="ur-matrix__category">{{ group.category }}</span>
+                <span class="ur-matrix__hint" *ngIf="group.hint">{{ group.hint }}</span>
+              </div>
+              <label class="ur-matrix__select-all">
+                <input
+                  type="checkbox"
+                  [checked]="isCategoryFullySelected(group, selectedUserPermissions)"
+                  (click)="onCategoryToggle(group, $event, selectedUserPermissions)" />
+                Select all
+              </label>
+            </div>
+            <div class="ur-matrix__grid">
+              <div
+                class="ur-matrix__card"
+                *ngFor="let p of group.items; trackBy: trackPermissionItem"
+                [class.selected]="isPermissionChecked(p.permissionCode, selectedUserPermissions)"
+                [class.disabled]="isPermissionDisabled(p.permissionCode, selectedUserPermissions)"
+                (click)="onCardClick(p.permissionCode, $event, selectedUserPermissions)">
+                <input
+                  type="checkbox"
+                  [checked]="isPermissionChecked(p.permissionCode, selectedUserPermissions)"
+                  [disabled]="isPermissionDisabled(p.permissionCode, selectedUserPermissions)"
+                  (click)="onPermissionToggle(p.permissionCode, $event, selectedUserPermissions)" />
+                <span>{{ p.displayName }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="form-actions">
           <button type="submit" class="btn btn-success" [disabled]="saving">{{ saving ? 'Saving...' : 'Save User' }}</button>
           <button type="button" class="btn btn-secondary" (click)="cancelUserForm()" [disabled]="saving">Cancel</button>

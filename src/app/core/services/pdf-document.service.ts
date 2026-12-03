@@ -8,6 +8,7 @@ export interface PdfCompanyInfo {
   phone?: string | null;
   email?: string | null;
   currencyCode?: string | null;
+  logoDataUrl?: string | null;
 }
 
 export interface PdfReceiptLine {
@@ -15,6 +16,7 @@ export interface PdfReceiptLine {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  discountAmount?: number;
 }
 
 export interface PdfReceiptData {
@@ -84,6 +86,12 @@ export class PdfDocumentService {
 
   private jsPdfCtor: JsPdfCtor | null = null;
   private autoTableFn: AutoTableFn | null = null;
+  private pdfLibsPromise: Promise<{ jsPDF: JsPdfCtor; autoTable: AutoTableFn }> | null = null;
+
+  /** Load jsPDF in the background so the first Share click is not a blank wait. */
+  prefetchPdfLibs(): void {
+    void this.loadPdfLibs();
+  }
 
   async buildSaleReceiptPdf(company: PdfCompanyInfo, receipt: PdfReceiptData): Promise<Blob> {
     const { jsPDF, autoTable } = await this.loadPdfLibs();
@@ -108,14 +116,17 @@ export class PdfDocumentService {
     doc.setFillColor(...this.brand);
     doc.rect(0, 0, pageW, 2.2, 'F');
 
-    let y = 14;
+    let y = 12;
+    const logo = this.addCompanyLogo(doc, company.logoDataUrl, margin, 9, 20, 16);
+    const textX = logo.width > 0 ? margin + logo.width + 3.5 : margin;
+    const nameWidth = Math.max(36, contentW * 0.58 - (textX - margin));
 
     // Left: company identity
     doc.setTextColor(...this.brandDark);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(16);
-    const shopLines = doc.splitTextToSize(shop, contentW * 0.58);
-    doc.text(shopLines, margin, y);
+    const shopLines = doc.splitTextToSize(shop, nameWidth);
+    doc.text(shopLines, textX, y);
 
     // Right: document title
     doc.setFont('helvetica', 'bold');
@@ -127,7 +138,7 @@ export class PdfDocumentService {
     doc.setTextColor(...this.muted);
     doc.text(receipt.saleNumber, right, y + 6, { align: 'right' });
 
-    y += Math.max(shopLines.length * 6, 8) + 2;
+    y = Math.max(y + Math.max(shopLines.length * 6, 8), 9 + logo.height) + 2;
 
     // Company contact under name
     doc.setFont('helvetica', 'normal');
@@ -138,7 +149,7 @@ export class PdfDocumentService {
     if (company.phone) contactLines.push(String(company.phone));
     if (company.email) contactLines.push(String(company.email));
     for (const line of contactLines) {
-      doc.text(line, margin, y, { maxWidth: contentW * 0.55 });
+      doc.text(line, textX, y, { maxWidth: contentW * 0.55 });
       y += 3.8;
     }
 
@@ -238,7 +249,9 @@ export class PdfDocumentService {
         3: { cellWidth: colAmt, halign: 'right', fontStyle: 'bold' }
       },
       body: receipt.lines.map(l => [
-        l.productName,
+        (l.discountAmount ?? 0) > 0
+          ? `${l.productName}\nDisc −${this.fmtMoney(l.discountAmount!, '')}`
+          : l.productName,
         this.fmtQty(l.quantity),
         this.fmtMoney(l.unitPrice, ''),
         this.fmtMoney(l.lineTotal, '')
@@ -318,6 +331,32 @@ export class PdfDocumentService {
     return doc.output('blob');
   }
 
+  private addCompanyLogo(
+    doc: InstanceType<JsPdfCtor>,
+    dataUrl: string | null | undefined,
+    x: number,
+    y: number,
+    maxW: number,
+    maxH: number
+  ): { width: number; height: number } {
+    if (!dataUrl?.startsWith('data:image/')) return { width: 0, height: 0 };
+    try {
+      const props = doc.getImageProperties(dataUrl);
+      const ratio = props.width / Math.max(props.height, 1);
+      let w = maxW;
+      let h = w / ratio;
+      if (h > maxH) {
+        h = maxH;
+        w = h * ratio;
+      }
+      const format = String(props.fileType || '').toUpperCase() === 'JPEG' ? 'JPEG' : 'PNG';
+      doc.addImage(dataUrl, format, x, y, w, h);
+      return { width: w, height: h };
+    } catch {
+      return { width: 0, height: 0 };
+    }
+  }
+
   async buildReportPdf(options: PdfReportOptions): Promise<Blob> {
     const { jsPDF, autoTable } = await this.loadPdfLibs();
     const colCount = options.columns.length;
@@ -348,6 +387,8 @@ export class PdfDocumentService {
 
     y = 18;
     if (options.company) {
+      const logo = this.addCompanyLogo(doc, options.company.logoDataUrl, margin, y - 2, 14, 11);
+      const textX = logo.width > 0 ? margin + logo.width + 3 : margin;
       const contact = [options.company.address, options.company.city].filter(Boolean).join(', ');
       const phone = options.company.phone ? `Tel: ${options.company.phone}` : '';
       const contactLine = [contact, phone].filter(Boolean).join('   ·   ');
@@ -355,8 +396,10 @@ export class PdfDocumentService {
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8);
         doc.setTextColor(...this.muted);
-        doc.text(contactLine, margin, y, { maxWidth: pageW - margin * 2 });
-        y += 5;
+        doc.text(contactLine, textX, y, { maxWidth: pageW - textX - margin });
+        y += Math.max(5, logo.height > 0 ? logo.height : 5);
+      } else if (logo.width > 0) {
+        y += logo.height + 2;
       }
     }
 
@@ -372,28 +415,6 @@ export class PdfDocumentService {
       doc.setTextColor(...this.muted);
       doc.text(options.subtitle, margin, y);
       y += 5;
-    }
-
-    const metaBits: string[] = [];
-    if (options.generatedBy) metaBits.push(`By: ${options.generatedBy}`);
-    const recordCount = options.totalRecords ?? options.rows.length;
-    metaBits.push(`Records: ${recordCount}`);
-    if (metaBits.length) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(...this.muted);
-      doc.text(metaBits.join('   ·   '), margin, y);
-      y += 5;
-    }
-
-    if (options.filters?.length) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(...this.muted);
-      const filterText = `Filters: ${options.filters.join(' | ')}`;
-      const filterLines = doc.splitTextToSize(filterText, pageW - margin * 2);
-      doc.text(filterLines, margin, y);
-      y += filterLines.length * 3.6 + 1;
     }
 
     if (options.summaryLines?.length) {
@@ -700,12 +721,31 @@ export class PdfDocumentService {
   }
 
   private async loadPdfLibs(): Promise<{ jsPDF: JsPdfCtor; autoTable: AutoTableFn }> {
-    if (!this.jsPdfCtor || !this.autoTableFn) {
-      const [{ jsPDF }, autoTableMod] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-      this.jsPdfCtor = jsPDF;
-      this.autoTableFn = autoTableMod.default;
+    if (this.jsPdfCtor && this.autoTableFn) {
+      return { jsPDF: this.jsPdfCtor, autoTable: this.autoTableFn };
     }
-    return { jsPDF: this.jsPdfCtor, autoTable: this.autoTableFn };
+
+    if (!this.pdfLibsPromise) {
+      this.pdfLibsPromise = (async () => {
+        const [jspdfMod, autoTableMod] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+        const jsPDF = jspdfMod.jsPDF;
+        const autoTable =
+          autoTableMod.default ??
+          (autoTableMod as unknown as { autoTable?: AutoTableFn }).autoTable ??
+          (autoTableMod as unknown as AutoTableFn);
+        if (!jsPDF || typeof autoTable !== 'function') {
+          throw new Error('PDF library failed to load.');
+        }
+        this.jsPdfCtor = jsPDF;
+        this.autoTableFn = autoTable;
+        return { jsPDF, autoTable };
+      })().catch(err => {
+        this.pdfLibsPromise = null;
+        throw err;
+      });
+    }
+
+    return this.pdfLibsPromise;
   }
 
   private metaRow(

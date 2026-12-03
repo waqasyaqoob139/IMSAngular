@@ -4,6 +4,33 @@
   <meta charset="utf-8">
   <title>Business Management System</title>
   <base href="/">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <script>
+    (function () {
+      try {
+        var key = 'bms-ui-build';
+        fetch('app-build.txt', { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } })
+          .then(function (r) { return r.ok ? r.text() : ''; })
+          .then(function (text) {
+            var build = (text || '').trim();
+            if (!build) return;
+            var previous = localStorage.getItem(key);
+            var sessionBuild = sessionStorage.getItem(key);
+            if (sessionBuild === build && previous === build) return;
+            localStorage.setItem(key, build);
+            sessionStorage.setItem(key, build);
+            if (previous && previous !== build) {
+              var url = new URL(window.location.href);
+              url.searchParams.set('v', build);
+              window.location.replace(url.toString());
+            }
+          })
+          .catch(function () {});
+      } catch (e) {}
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">

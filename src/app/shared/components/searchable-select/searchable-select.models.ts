@@ -1,6 +1,8 @@
 export interface SearchableSelectOption {
   value: string | number | null;
   label: string;
+  /** Optional second line shown in the dropdown (e.g. items on an invoice). */
+  detail?: string;
   disabled?: boolean;
 }
 
